@@ -4,12 +4,13 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { Bell, ChevronDown, Heart, Menu, Search, ShoppingBag, User } from 'lucide-react'
+import { Bell, ChevronDown, Heart, Menu, ShoppingBag, User } from 'lucide-react'
 import { categories } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { btn, inr } from '@/lib/ui'
 import { Logo } from './logo'
 import { Drawer } from './primitives'
+import { ProductSearch } from './product-search'
 
 export function SiteHeader() {
   const router = useRouter()
@@ -73,19 +74,18 @@ export function SiteHeader() {
           <Link href="/artists" className="rounded-full px-3 py-2 text-sm font-medium hover:bg-muted">Artists</Link>
         </nav>
 
-        <form onSubmit={submit} className="ml-auto hidden flex-1 md:flex md:max-w-xs" role="search">
-          <label htmlFor="site-search" className="sr-only">Search handmade products</label>
-          <div className="relative w-full">
-            <Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input
-              id="site-search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search sarees, pottery, Dhokra…"
-              className="h-10 w-full rounded-full border border-input bg-card pl-10 pr-4 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
-            />
-          </div>
-        </form>
+        <div className="ml-auto hidden flex-1 md:flex md:max-w-xs">
+          <ProductSearch
+            id="site-search"
+            value={q}
+            products={products}
+            onChange={setQ}
+            onSubmit={submit}
+            placeholder="Search sarees, pottery, Dhokra…"
+            inputClassName="h-10 w-full rounded-full border border-input bg-card pl-10 pr-4 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+            showIcon
+          />
+        </div>
 
         <div className="ml-auto flex items-center gap-0.5 md:ml-2">
           <Link href="/account?tab=notifications" className="relative rounded-full p-2.5 hover:bg-muted" aria-label={`Notifications, ${unread} unread`}>
@@ -112,10 +112,16 @@ export function SiteHeader() {
 
       <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} title="Menu" side="left">
         <div className="flex flex-col gap-6 p-5">
-          <form onSubmit={submit} role="search">
-            <label htmlFor="mobile-search" className="sr-only">Search</label>
-            <input id="mobile-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search handmade…" className="h-11 w-full rounded-full border border-input bg-card px-4 text-sm outline-none focus:border-primary" />
-          </form>
+          <ProductSearch
+            id="mobile-search"
+            value={q}
+            products={products}
+            onChange={setQ}
+            onSubmit={submit}
+            onSelect={() => setMenuOpen(false)}
+            placeholder="Search handmade…"
+            inputClassName="h-11 w-full rounded-full border border-input bg-card px-4 text-sm outline-none focus:border-primary"
+          />
           <nav className="flex flex-col gap-1" aria-label="Mobile">
             {[
               ['/shop', 'Ready-made products'],

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { SlidersHorizontal, X } from 'lucide-react'
 import { categories } from '@/lib/data'
+import { getProductSearchScore } from '@/lib/product-search'
 import { useKV } from '@/lib/store'
 import { btn, inputCls } from '@/lib/ui'
 import { cn } from '@/lib/utils'
@@ -34,7 +35,6 @@ export function ShopView() {
   }
 
   const products = useMemo(() => {
-    const ql = q.toLowerCase()
     const list = allProducts.filter(
       (p) =>
         p.status === 'approved' &&
@@ -43,8 +43,9 @@ export function ShopView() {
         p.price <= maxPrice &&
         (!onlyCustom || p.customizable) &&
         (!inStock || p.stock > 0) &&
-        (!ql || p.name.toLowerCase().includes(ql) || p.tags.some((t) => t.includes(ql)) || p.material.toLowerCase().includes(ql)),
+        (!q || getProductSearchScore(p, q) !== null),
     )
+    if (q && sort === 'featured') list.sort((a, b) => (getProductSearchScore(a, q) ?? Infinity) - (getProductSearchScore(b, q) ?? Infinity))
     if (sort === 'price-asc') list.sort((a, b) => a.price - b.price)
     if (sort === 'price-desc') list.sort((a, b) => b.price - a.price)
     if (sort === 'rating') list.sort((a, b) => b.rating - a.rating)
