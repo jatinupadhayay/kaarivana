@@ -16,7 +16,7 @@ export function Hero() {
         <p className="kv-fade-up text-xs font-semibold uppercase tracking-[0.22em] text-primary" style={{ animationDelay: '0.1s' }}>
           Multi-artisan marketplace
         </p>
-        <h1 className="kv-fade-up font-serif text-5xl font-semibold leading-[1.02] tracking-tight text-balance md:text-6xl xl:text-7xl" style={{ animationDelay: '0.2s' }}>
+        <h1 className="kv-fade-up font-serif text-4xl font-semibold leading-[1.08] tracking-tight text-balance md:text-6xl md:leading-[1.02] xl:text-7xl" style={{ animationDelay: '0.2s' }}>
           Every piece carries the name of the hands that made it.
         </h1>
         <Stitch className="kv-draw w-24" />

@@ -44,10 +44,9 @@ export function SiteHeader() {
         </button>
         <Logo />
         <nav className="ml-6 hidden items-center gap-1 lg:flex" aria-label="Primary">
-          <div className="relative" onMouseLeave={() => setCatsOpen(false)}>
+          <div className="relative" onMouseLeave={() => setCatsOpen(false)} onKeyDown={(event) => event.key === 'Escape' && setCatsOpen(false)}>
             <button
-              onMouseEnter={() => setCatsOpen(true)}
-              onClick={() => setCatsOpen((o) => !o)}
+              onClick={() => setCatsOpen(true)}
               aria-expanded={catsOpen}
               className="flex items-center gap-1 rounded-full px-3 py-2 text-sm font-medium hover:bg-muted"
             >

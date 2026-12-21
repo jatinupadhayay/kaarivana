@@ -1,6 +1,7 @@
 'use client'
 
 import { Check, Star, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { useEffect, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -151,12 +152,12 @@ export function Drawer({ open, onClose, title, children, side = 'right' }: { ope
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
   if (!open) return null
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[80]" role="dialog" aria-modal="true" aria-label={title}>
       <button aria-label="Close panel" className="absolute inset-0 bg-foreground/40 animate-in fade-in duration-200" onClick={onClose} />
       <div
         className={cn(
-          'absolute top-0 flex h-full w-full max-w-md flex-col bg-card shadow-2xl duration-300 animate-in',
+          'absolute top-0 flex h-dvh w-full max-w-md flex-col bg-card shadow-2xl duration-300 animate-in',
           side === 'right' ? 'right-0 slide-in-from-right' : 'left-0 slide-in-from-left',
         )}
       >
@@ -168,7 +169,8 @@ export function Drawer({ open, onClose, title, children, side = 'right' }: { ope
         </div>
         <div className="flex-1 overflow-y-auto">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
