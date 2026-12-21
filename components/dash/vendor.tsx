@@ -207,26 +207,67 @@ function ProductForm({ initial, vendorId, onClose }: { initial?: Product; vendor
     onClose()
   }
   return (
-    <Modal wide open onClose={onClose} title={initial ? 'Edit product' : 'Add product'} footer={<><button onClick={onClose} className={btn('ghost')}>Cancel</button><button onClick={submit} className={btn('primary')}>{initial ? 'Save changes' : 'Submit for approval'}</button></>}>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Product name" htmlFor="pf-n"><input id="pf-n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={inputCls} /></Field>
-        <Field label="Price (₹)" htmlFor="pf-p" hint={initial ? 'Use “Request price revision” to change' : undefined}><input id="pf-p" inputMode="numeric" disabled={!!initial} value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/\D/g, '') })} className={cn(inputCls, 'disabled:opacity-60')} /></Field>
-        <Field label="Category" htmlFor="pf-c"><select id="pf-c" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })} className={inputCls}>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-        <Field label="Stock" htmlFor="pf-s"><input id="pf-s" inputMode="numeric" value={f.stock} onChange={(e) => setF({ ...f, stock: e.target.value.replace(/\D/g, '') })} className={inputCls} /></Field>
-        <Field label="Material" htmlFor="pf-m"><input id="pf-m" value={f.material} onChange={(e) => setF({ ...f, material: e.target.value })} className={inputCls} /></Field>
-        <Field label="Tags (comma separated)" htmlFor="pf-t"><input id="pf-t" value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} className={inputCls} placeholder="gift, festive" /></Field>
-        <div className="sm:col-span-2"><Field label="Description" htmlFor="pf-d"><textarea id="pf-d" rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className={inputCls} /></Field></div>
-        <label className="flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed border-input p-4 text-sm transition hover:border-primary sm:col-span-2">
-          {uploading ? <span className="size-5 animate-spin rounded-full border-2 border-primary border-t-transparent" /> : f.image ? <Image src={f.image} alt="" width={48} height={48} className="size-12 rounded-lg object-cover" unoptimized={f.image.startsWith('data:')} /> : <Upload className="size-5 text-primary" />}
-          <span className="flex-1">{uploading ? 'Uploading…' : f.image ? 'Image ready — click to replace' : 'Upload product image'}</span>
-          <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const file = e.target.files?.[0]; if (!file) return; setUploading(true); const r = new FileReader(); r.onload = () => setTimeout(() => { setF((x) => ({ ...x, image: r.result as string })); setUploading(false) }, 600); r.readAsDataURL(file) }} />
-        </label>
-        <label className="flex items-center gap-3 text-sm sm:col-span-2">
-          <input type="checkbox" checked={f.customizable} onChange={(e) => setF({ ...f, customizable: e.target.checked })} className="size-4 accent-primary" />
-          Enable customisation for this ready-made product
-        </label>
-        {f.customizable && <div className="sm:col-span-2"><Field label="Customisation options (comma separated)" htmlFor="pf-o"><input id="pf-o" value={f.customOptions} onChange={(e) => setF({ ...f, customOptions: e.target.value })} className={inputCls} placeholder="Name engraving, Colour choice" /></Field></div>}
-        {err && <p role="alert" className="text-sm text-destructive sm:col-span-2">{err}</p>}
+    <Modal wide open onClose={onClose} title={initial ? 'Edit product' : 'Add a new product'} footer={<><p className="mr-auto hidden text-xs text-muted-foreground sm:block">Your listing will be reviewed before it goes live.</p><button onClick={onClose} className={btn('ghost')}>Cancel</button><button onClick={submit} disabled={uploading} className={btn('primary')}>{initial ? 'Save changes' : 'Submit for approval'}</button></>}>
+      <div className="flex flex-col gap-6">
+        <div className="rounded-xl border border-primary/15 bg-primary/5 px-4 py-3">
+          <p className="text-sm font-medium">Tell the story behind your craft</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">A clear photo and a thoughtful description help shoppers understand the care in every handmade piece.</p>
+        </div>
+        <div className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
+          <div className="flex flex-col gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Product photo <span className="text-destructive">*</span></h3>
+              <p className="mt-1 text-xs text-muted-foreground">Choose a bright, clear image of the finished piece.</p>
+            </div>
+            <label className="group relative flex min-h-64 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-input bg-muted/30 text-center transition hover:border-primary hover:bg-primary/5">
+              {f.image ? (
+                <>
+                  <Image src={f.image} alt={`Preview of ${f.name || 'your product'}`} fill sizes="(min-width: 1024px) 300px, 100vw" className="object-cover" unoptimized={f.image.startsWith('data:')} />
+                  <span className="absolute inset-x-3 bottom-3 rounded-lg bg-background/95 px-3 py-2 text-xs font-medium text-foreground shadow-sm">Click to replace photo</span>
+                </>
+              ) : (
+                <span className="flex flex-col items-center gap-3 p-6">
+                  <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary"><Upload className="size-5" /></span>
+                  <span className="text-sm font-medium">{uploading ? 'Preparing image…' : 'Choose product photo'}</span>
+                  <span className="text-xs text-muted-foreground">JPG or PNG · clear, well-lit photos work best</span>
+                </span>
+              )}
+              <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Upload product photo" className="sr-only" onChange={(e) => { const file = e.target.files?.[0]; if (!file) return; setUploading(true); const r = new FileReader(); r.onload = () => setTimeout(() => { setF((x) => ({ ...x, image: r.result as string })); setUploading(false) }, 600); r.readAsDataURL(file) }} />
+            </label>
+            <p className="text-xs leading-relaxed text-muted-foreground">Use an image that you own and that shows the item clearly. You can replace it any time before submitting.</p>
+          </div>
+          <div className="flex flex-col gap-5">
+            <section className="flex flex-col gap-4" aria-labelledby="product-details-heading">
+              <div className="border-b border-border pb-2">
+                <h3 id="product-details-heading" className="text-sm font-semibold">Product details</h3>
+                <p className="mt-1 text-xs text-muted-foreground">Start with the essentials shoppers look for.</p>
+              </div>
+              <Field label="Product name" htmlFor="pf-n" hint="Use the name customers would search for."><input id="pf-n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={inputCls} placeholder="e.g. Hand-thrown blue pottery vase" /></Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Price (₹)" htmlFor="pf-p" hint={initial ? 'Price changes need a revision request.' : 'Your listed selling price.'}><input id="pf-p" inputMode="numeric" disabled={!!initial} value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/\D/g, '') })} className={cn(inputCls, 'disabled:opacity-60')} placeholder="0" /></Field>
+                <Field label="Available stock" htmlFor="pf-s" hint="Number of pieces ready to sell."><input id="pf-s" inputMode="numeric" value={f.stock} onChange={(e) => setF({ ...f, stock: e.target.value.replace(/\D/g, '') })} className={inputCls} placeholder="5" /></Field>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Category" htmlFor="pf-c"><select id="pf-c" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })} className={inputCls}>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+                <Field label="Material" htmlFor="pf-m"><input id="pf-m" value={f.material} onChange={(e) => setF({ ...f, material: e.target.value })} className={inputCls} placeholder="e.g. Brass, natural cotton" /></Field>
+              </div>
+            </section>
+            <section className="flex flex-col gap-4" aria-labelledby="story-heading">
+              <div className="border-b border-border pb-2">
+                <h3 id="story-heading" className="text-sm font-semibold">Story & options</h3>
+                <p className="mt-1 text-xs text-muted-foreground">Help customers imagine this piece in their home.</p>
+              </div>
+              <Field label="Description" htmlFor="pf-d" hint="Share how it is made, what makes it special, or how to care for it."><textarea id="pf-d" rows={4} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className={inputCls} placeholder="Made by hand in our studio using…" /></Field>
+              <Field label="Search tags" htmlFor="pf-t" hint="Separate each tag with a comma."><input id="pf-t" value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} className={inputCls} placeholder="handmade, gift, festive" /></Field>
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-3 transition hover:bg-muted/40">
+                <input type="checkbox" checked={f.customizable} onChange={(e) => setF({ ...f, customizable: e.target.checked })} className="mt-0.5 size-4 accent-primary" />
+                <span><span className="block text-sm font-medium">Offer customisation</span><span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">Let shoppers request personal touches for this product.</span></span>
+              </label>
+              {f.customizable && <Field label="Customisation options" htmlFor="pf-o" hint="Separate options with commas."><input id="pf-o" value={f.customOptions} onChange={(e) => setF({ ...f, customOptions: e.target.value })} className={inputCls} placeholder="Name engraving, colour choice" /></Field>}
+            </section>
+          </div>
+        </div>
+        {err && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{err}</p>}
       </div>
     </Modal>
   )
