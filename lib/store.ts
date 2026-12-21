@@ -1,0 +1,553 @@
+'use client'
+
+import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
+import { seedProducts, vendors as seedVendors, type Product, type Vendor } from '@/lib/data'
+import { uid } from '@/lib/ui'
+
+export type Audience = 'customer' | 'vendor' | 'admin'
+export type CartItem = { productId: string; qty: number; customization?: string }
+export type OrderItem = { productId?: string; name: string; image: string; price: number; qty: number; customization?: string }
+export type Order = {
+  id: string
+  kind: 'ready' | 'custom'
+  items: OrderItem[]
+  total: number
+  payment: 'cod' | 'prepaid'
+  stage: number
+  createdAt: string
+  address: string
+  mobile: string
+  reviewed: boolean
+  trackingId: string
+  vendorId: string
+  customRequestId?: string
+  cancelled?: boolean
+}
+export type ChangeRequest = { id: string; text: string; status: 'pending' | 'accepted' | 'rejected' }
+export type ArtistResponse = { vendorId: string; decision: 'accepted' | 'rejected'; reason?: string }
+export type CustomRequest = {
+  id: string
+  categoryId: string
+  title: string
+  description: string
+  refs: string[]
+  offeredPrice: number
+  deadline: string
+  status: 'open' | 'locked' | 'cancelled'
+  cancelReason?: 'pricing' | 'no-acceptance'
+  stage: number
+  artistId?: string
+  responses: ArtistResponse[]
+  changes: ChangeRequest[]
+  paid: boolean
+  orderId?: string
+  createdAt: string
+}
+export type Notice = { id: string; to: Audience; title: string; body: string; time: string; read: boolean; href?: string }
+export type Toast = { id: string; title: string; body?: string; tone: 'success' | 'info' | 'error' }
+export type VendorApplication = {
+  id: string
+  name: string
+  owner: string
+  craft: string
+  location: string
+  email: string
+  phone: string
+  categories: string[]
+  status: 'pending' | 'approved' | 'rejected'
+  submittedAt: string
+}
+export type PriceRevision = { id: string; productId: string; oldPrice: number; newPrice: number; status: 'pending' | 'approved' | 'rejected'; note: string }
+export type Cancellation = {
+  id: string
+  orderId: string
+  reason: string
+  scenario: 'pre-production' | 'in-progress' | 'completed' | 'ready-return'
+  orderTotal: number
+  fee: number
+  artistExpense: number
+  refund: number
+  status: 'pending' | 'approved' | 'rejected'
+  refundStatus: 'not-applicable' | 'awaiting' | 'initiated'
+  payment: 'cod' | 'prepaid'
+}
+export type Payout = { id: string; vendorId: string; amount: number; period: string; orders: number; status: 'scheduled' | 'paid' | 'on-hold' }
+export type Review = { id: string; productId: string; orderId: string; rating: number; text: string; author: string; status: 'published' | 'hidden'; date: string }
+
+const now = () => new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+const today = () => new Date().toLocaleDateString('en-IN', { dateStyle: 'medium' })
+
+export const CANCELLATION_FEE_RATE = 0.05
+
+export function computeCancellation(order: Order, req?: CustomRequest, artistExpense = 0) {
+  if (order.kind === 'ready') {
+    return { scenario: 'ready-return' as const, fee: 0, artistExpense: 0, refund: order.total }
+  }
+  const stage = req?.stage ?? order.stage
+  if (stage < 3) return { scenario: 'pre-production' as const, fee: 0, artistExpense: 0, refund: order.total }
+  if (stage === 3) {
+    const fee = Math.round(order.total * CANCELLATION_FEE_RATE)
+    return {
+      scenario: 'in-progress' as const,
+      fee,
+      artistExpense,
+      refund: Math.max(0, order.total - fee - artistExpense),
+    }
+  }
+  return { scenario: 'completed' as const, fee: order.total, artistExpense: 0, refund: 0 }
+}
+
+type State = {
+  products: Product[]
+  vendors: Vendor[]
+  cart: CartItem[]
+  wishlist: string[]
+  orders: Order[]
+  requests: CustomRequest[]
+  notices: Notice[]
+  toasts: Toast[]
+  applications: VendorApplication[]
+  priceRevisions: PriceRevision[]
+  cancellations: Cancellation[]
+  payouts: Payout[]
+  reviews: Review[]
+  featured: string[]
+  customer: { name: string; email: string; phone: string; loggedIn: boolean }
+  currentVendorId: string | null
+  introSeen: boolean
+  addresses: { id: string; label: string; line: string }[]
+}
+
+type Actions = {
+  toast: (t: Omit<Toast, 'id'>) => void
+  dismissToast: (id: string) => void
+  notify: (n: Omit<Notice, 'id' | 'time' | 'read'>) => void
+  markRead: (to: Audience) => void
+  setIntroSeen: () => void
+  login: (name?: string) => void
+  logout: () => void
+  addToCart: (productId: string, qty?: number, customization?: string) => void
+  setQty: (productId: string, qty: number) => void
+  removeFromCart: (productId: string) => void
+  toggleWishlist: (productId: string) => void
+  placeOrder: (payment: 'cod' | 'prepaid', address: string, mobile: string, itemsOverride?: CartItem[]) => string
+  advanceOrder: (orderId: string) => void
+  submitReview: (orderId: string, rating: number, text: string) => void
+  createRequest: (r: Pick<CustomRequest, 'categoryId' | 'title' | 'description' | 'refs' | 'offeredPrice' | 'deadline'>) => string
+  artistAccept: (reqId: string, vendorId: string) => boolean
+  artistReject: (reqId: string, vendorId: string, reason: string) => void
+  simulateNoAcceptance: (reqId: string) => void
+  payCustom: (reqId: string) => void
+  advanceCustom: (reqId: string) => void
+  addChange: (reqId: string, text: string) => void
+  decideChange: (reqId: string, changeId: string, decision: 'accepted' | 'rejected') => void
+  submitApplication: (a: Omit<VendorApplication, 'id' | 'status' | 'submittedAt'>) => string
+  decideApplication: (id: string, decision: 'approved' | 'rejected') => void
+  vendorLogin: (vendorId: string) => void
+  vendorLogout: () => void
+  saveProduct: (p: Omit<Product, 'id' | 'rating' | 'reviews' | 'status'> & { id?: string }) => void
+  updateStock: (productId: string, stock: number) => void
+  decideProduct: (productId: string, decision: 'approved' | 'rejected') => void
+  requestPriceRevision: (productId: string, newPrice: number, note: string) => void
+  decidePriceRevision: (id: string, decision: 'approved' | 'rejected') => void
+  requestCancellation: (orderId: string, reason: string) => void
+  decideCancellation: (id: string, decision: 'approved' | 'rejected') => void
+  initiateRefund: (id: string) => void
+  setPayout: (id: string, status: Payout['status']) => void
+  setReviewStatus: (id: string, status: Review['status']) => void
+  toggleFeatured: (vendorId: string) => void
+}
+
+const seedOrders: Order[] = [
+  {
+    id: 'KV-24817',
+    kind: 'ready',
+    items: [{ productId: 'p2', name: 'Molela Terracotta Vase Set', image: '/images/pottery.png', price: 2180, qty: 1 }],
+    total: 2180,
+    payment: 'prepaid',
+    stage: 5,
+    createdAt: '02 Dec 2026',
+    address: '14, 3rd Cross, Indiranagar, Bengaluru 560038',
+    mobile: '9876543210',
+    reviewed: false,
+    trackingId: 'SR-PLACEHOLDER-77410',
+    vendorId: 'v2',
+  },
+  {
+    id: 'KV-25102',
+    kind: 'ready',
+    items: [{ productId: 'p5', name: 'Oxidised Silver Jhumka Set', image: '/images/jewellery.png', price: 1650, qty: 2 }],
+    total: 3300,
+    payment: 'cod',
+    stage: 3,
+    createdAt: '16 Dec 2026',
+    address: '14, 3rd Cross, Indiranagar, Bengaluru 560038',
+    mobile: '9876543210',
+    reviewed: false,
+    trackingId: 'SR-PLACEHOLDER-81922',
+    vendorId: 'v4',
+  },
+  {
+    id: 'KV-C3391',
+    kind: 'custom',
+    items: [{ name: 'Custom Madhubani wedding panel', image: '/images/painting.png', price: 7800, qty: 1 }],
+    total: 7800,
+    payment: 'prepaid',
+    stage: 3,
+    createdAt: '09 Dec 2026',
+    address: 'B-402, Sea Breeze Apts, Andheri West, Mumbai 400053',
+    mobile: '9876543210',
+    reviewed: false,
+    trackingId: 'Awaiting pickup',
+    vendorId: 'v3',
+    customRequestId: 'CR-3391',
+  },
+]
+
+const seedRequests: CustomRequest[] = [
+  {
+    id: 'CR-3391',
+    categoryId: 'painting',
+    title: 'Madhubani wedding panel with couple’s names',
+    description: 'A2 Madhubani panel with a bride & groom motif, lotus border, names “Aarav & Diya” in Devanagari at the bottom. Warm reds and greens.',
+    refs: ['/images/painting.png'],
+    offeredPrice: 7800,
+    deadline: '2027-01-10',
+    status: 'locked',
+    stage: 3,
+    artistId: 'v3',
+    responses: [{ vendorId: 'v3', decision: 'accepted' }],
+    changes: [{ id: 'ch-1', text: 'Make the lotus border slightly wider.', status: 'accepted' }],
+    paid: true,
+    orderId: 'KV-C3391',
+    createdAt: '08 Dec 2026',
+  },
+  {
+    id: 'CR-4120',
+    categoryId: 'painting',
+    title: 'Gond-style tree of life for nursery',
+    description: '24x36 inch Gond painting of a tree of life with birds and deer, soft palette suitable for a baby’s room.',
+    refs: ['/images/custom.png'],
+    offeredPrice: 5200,
+    deadline: '2027-01-20',
+    status: 'open',
+    stage: 1,
+    responses: [],
+    changes: [],
+    paid: false,
+    createdAt: '19 Dec 2026',
+  },
+]
+
+const useKVStore = create<State & Actions>((set, get) => ({
+  products: seedProducts,
+  vendors: seedVendors,
+  cart: [],
+  wishlist: [],
+  orders: seedOrders,
+  requests: seedRequests,
+  notices: [
+    { id: 'n1', to: 'customer', title: 'Your order KV-24817 was delivered', body: 'Share a review to help other buyers.', time: '05 Dec 2026, 4:12 pm', read: false, href: '/account/orders/KV-24817' },
+    { id: 'n2', to: 'vendor', title: 'New custom request matches your craft', body: 'Gond-style tree of life — offered ₹5,200.', time: '19 Dec 2026, 10:03 am', read: false, href: '/vendor/requests' },
+    { id: 'n3', to: 'admin', title: 'Cancellation awaiting review', body: 'KV-C2210 — in-progress custom order.', time: '20 Dec 2026, 9:40 am', read: false, href: '/admin/cancellations' },
+  ],
+  toasts: [],
+  applications: [
+    { id: 'APP-118', name: 'Longpi Black Pottery House', owner: 'Ngazek Shimray', craft: 'Black stone pottery', location: 'Ukhrul, Manipur', email: 'longpi@example.in', phone: '9436000000', categories: ['pottery'], status: 'pending', submittedAt: '18 Dec 2026' },
+    { id: 'APP-117', name: 'Pochampally Ikat Looms', owner: 'Srinivas Rao', craft: 'Ikat weaving', location: 'Pochampally, Telangana', email: 'ikat@example.in', phone: '9848000000', categories: ['textiles'], status: 'pending', submittedAt: '17 Dec 2026' },
+  ],
+  priceRevisions: [{ id: 'PR-31', productId: 'p3', oldPrice: 3890, newPrice: 4250, status: 'pending', note: 'Brass scrap cost up 9% this quarter.' }],
+  cancellations: [
+    { id: 'CN-2210', orderId: 'KV-C2210', reason: 'Event postponed, no longer needed', scenario: 'in-progress', orderTotal: 12000, fee: 600, artistExpense: 1450, refund: 9950, status: 'pending', refundStatus: 'awaiting', payment: 'prepaid' },
+  ],
+  payouts: [
+    { id: 'PO-901', vendorId: 'v1', amount: 48210, period: '1–15 Dec 2026', orders: 9, status: 'scheduled' },
+    { id: 'PO-902', vendorId: 'v2', amount: 21340, period: '1–15 Dec 2026', orders: 11, status: 'scheduled' },
+    { id: 'PO-903', vendorId: 'v3', amount: 33900, period: '1–15 Dec 2026', orders: 6, status: 'on-hold' },
+    { id: 'PO-887', vendorId: 'v4', amount: 18750, period: '16–30 Nov 2026', orders: 7, status: 'paid' },
+  ],
+  reviews: [
+    { id: 'RV-1', productId: 'p1', orderId: 'KV-21004', rating: 5, text: 'The indigo is so deep and the print is crisp. Worth every rupee.', author: 'Priya S., Pune', status: 'published', date: '28 Nov 2026' },
+    { id: 'RV-2', productId: 'p4', orderId: 'KV-21877', rating: 5, text: 'Arrived beautifully packed. The colours are even richer in person.', author: 'Rahul M., Delhi', status: 'published', date: '01 Dec 2026' },
+    { id: 'RV-3', productId: 'p5', orderId: 'KV-22011', rating: 3, text: 'Pretty, but one hook was slightly bent.', author: 'Neha K., Jaipur', status: 'published', date: '04 Dec 2026' },
+  ],
+  featured: ['v1', 'v3'],
+  customer: { name: 'Diya Sharma', email: 'diya@example.in', phone: '9876543210', loggedIn: false },
+  currentVendorId: null,
+  introSeen: false,
+  addresses: [
+    { id: 'a1', label: 'Home', line: '14, 3rd Cross, Indiranagar, Bengaluru, Karnataka 560038' },
+    { id: 'a2', label: 'Office', line: 'B-402, Sea Breeze Apts, Andheri West, Mumbai, Maharashtra 400053' },
+  ],
+
+  toast: (t) => {
+    const id = uid('t')
+    set((s) => ({ toasts: [...s.toasts, { ...t, id }] }))
+    setTimeout(() => get().dismissToast(id), 4200)
+  },
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  notify: (n) => set((s) => ({ notices: [{ ...n, id: uid('n'), time: now(), read: false }, ...s.notices] })),
+  markRead: (to) => set((s) => ({ notices: s.notices.map((n) => (n.to === to ? { ...n, read: true } : n)) })),
+  setIntroSeen: () => set({ introSeen: true }),
+  login: (name) => set((s) => ({ customer: { ...s.customer, name: name || s.customer.name, loggedIn: true } })),
+  logout: () => set((s) => ({ customer: { ...s.customer, loggedIn: false } })),
+
+  addToCart: (productId, qty = 1, customization) =>
+    set((s) => {
+      const existing = s.cart.find((c) => c.productId === productId)
+      if (existing) return { cart: s.cart.map((c) => (c.productId === productId ? { ...c, qty: c.qty + qty, customization: customization ?? c.customization } : c)) }
+      return { cart: [...s.cart, { productId, qty, customization }] }
+    }),
+  setQty: (productId, qty) =>
+    set((s) => ({ cart: qty <= 0 ? s.cart.filter((c) => c.productId !== productId) : s.cart.map((c) => (c.productId === productId ? { ...c, qty } : c)) })),
+  removeFromCart: (productId) => set((s) => ({ cart: s.cart.filter((c) => c.productId !== productId) })),
+  toggleWishlist: (productId) => {
+    const has = get().wishlist.includes(productId)
+    set((s) => ({ wishlist: has ? s.wishlist.filter((w) => w !== productId) : [...s.wishlist, productId] }))
+    get().toast({ title: has ? 'Removed from wishlist' : 'Saved to wishlist', tone: 'info' })
+  },
+
+  placeOrder: (payment, address, mobile, itemsOverride) => {
+    const s = get()
+    const lines = itemsOverride ?? s.cart
+    const items: OrderItem[] = lines.map((c) => {
+      const pr = s.products.find((x) => x.id === c.productId)!
+      return { productId: pr.id, name: pr.name, image: pr.image, price: pr.price, qty: c.qty, customization: c.customization }
+    })
+    const total = items.reduce((a, i) => a + i.price * i.qty, 0)
+    const id = uid('KV')
+    const firstVendor = s.products.find((x) => x.id === lines[0]?.productId)?.vendorId ?? 'v1'
+    const order: Order = { id, kind: 'ready', items, total, payment, stage: 0, createdAt: today(), address, mobile, reviewed: false, trackingId: `SR-PLACEHOLDER-${id.slice(3)}`, vendorId: firstVendor }
+    set((st) => ({
+      orders: [order, ...st.orders],
+      cart: itemsOverride ? st.cart : [],
+      products: st.products.map((pr) => {
+        const l = lines.find((c) => c.productId === pr.id)
+        return l ? { ...pr, stock: Math.max(0, pr.stock - l.qty) } : pr
+      }),
+    }))
+    get().notify({ to: 'customer', title: `Order ${id} placed`, body: payment === 'cod' ? 'Pay cash on delivery.' : 'Payment received (simulated).', href: `/account/orders/${id}` })
+    get().notify({ to: 'vendor', title: `New order ${id}`, body: `${items.length} item(s) to accept and pack.`, href: '/vendor/orders' })
+    return id
+  },
+  advanceOrder: (orderId) => {
+    const o = get().orders.find((x) => x.id === orderId)
+    if (!o) return
+    const max = o.kind === 'ready' ? 5 : 6
+    if (o.stage >= max) return
+    set((s) => ({ orders: s.orders.map((x) => (x.id === orderId ? { ...x, stage: x.stage + 1 } : x)) }))
+    if (o.customRequestId) set((s) => ({ requests: s.requests.map((r) => (r.id === o.customRequestId ? { ...r, stage: Math.min(6, o.stage + 1) } : r)) }))
+  },
+  submitReview: (orderId, rating, text) => {
+    const o = get().orders.find((x) => x.id === orderId)
+    if (!o) return
+    const delivered = o.kind === 'ready' ? o.stage >= 5 : o.stage >= 6
+    if (!delivered) {
+      get().toast({ title: 'Reviews open after delivery', tone: 'error' })
+      return
+    }
+    set((s) => ({
+      orders: s.orders.map((x) => (x.id === orderId ? { ...x, reviewed: true } : x)),
+      reviews: [{ id: uid('RV'), productId: o.items[0].productId ?? 'custom', orderId, rating, text, author: `${s.customer.name.split(' ')[0]} (verified buyer)`, status: 'published', date: today() }, ...s.reviews],
+    }))
+    get().toast({ title: 'Thank you for your review', body: 'It is now visible on the product page.', tone: 'success' })
+  },
+
+  createRequest: (r) => {
+    const id = uid('CR')
+    set((s) => ({ requests: [{ ...r, id, status: 'open', stage: 1, responses: [], changes: [], paid: false, createdAt: today() }, ...s.requests] }))
+    const matching = get().vendors.filter((v) => v.categories.includes(r.categoryId))
+    get().notify({ to: 'customer', title: 'Custom request sent', body: `Shared with ${matching.length} matching artist(s).`, href: `/custom/${id}` })
+    get().notify({ to: 'vendor', title: 'New custom request matches your craft', body: `${r.title} — offered ₹${r.offeredPrice.toLocaleString('en-IN')}`, href: '/vendor/requests' })
+    return id
+  },
+  artistAccept: (reqId, vendorId) => {
+    const r = get().requests.find((x) => x.id === reqId)
+    if (!r || r.status !== 'open') {
+      get().toast({ title: 'Request already locked', body: 'Another artist accepted this request first.', tone: 'error' })
+      return false
+    }
+    set((s) => ({
+      requests: s.requests.map((x) =>
+        x.id === reqId ? { ...x, status: 'locked', stage: 2, artistId: vendorId, responses: [...x.responses, { vendorId, decision: 'accepted' }] } : x,
+      ),
+    }))
+    const v = get().vendors.find((x) => x.id === vendorId)
+    get().notify({ to: 'customer', title: 'An artist accepted your request', body: `${v?.name} accepted at your offered price. Complete prepaid payment to start production.`, href: `/custom/${reqId}` })
+    return true
+  },
+  artistReject: (reqId, vendorId, reason) => {
+    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, responses: [...x.responses.filter((rr) => rr.vendorId !== vendorId), { vendorId, decision: 'rejected', reason }] } : x)) }))
+    const r = get().requests.find((x) => x.id === reqId)!
+    const matching = get().vendors.filter((v) => v.categories.includes(r.categoryId))
+    const allRejected = matching.every((m) => r.responses.some((rr) => rr.vendorId === m.id && rr.decision === 'rejected'))
+    if (allRejected && r.status === 'open') {
+      const pricing = r.responses.some((rr) => rr.reason === 'Price too low')
+      set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, status: 'cancelled', cancelReason: pricing ? 'pricing' : 'no-acceptance' } : x)) }))
+      get().notify({
+        to: 'customer',
+        title: 'Custom request cancelled',
+        body: pricing ? 'Artists felt the offered price was too low. Consider increasing it and submitting a new request.' : 'No artist could take this request.',
+        href: `/custom/${reqId}`,
+      })
+    }
+  },
+  simulateNoAcceptance: (reqId) => {
+    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId && x.status === 'open' ? { ...x, status: 'cancelled', cancelReason: 'no-acceptance' } : x)) }))
+    get().notify({ to: 'customer', title: 'Custom request cancelled', body: 'No artist accepted within the response window.', href: `/custom/${reqId}` })
+  },
+  payCustom: (reqId) => {
+    const s = get()
+    const r = s.requests.find((x) => x.id === reqId)
+    if (!r || r.status !== 'locked' || r.paid) return
+    const orderId = `KV-C${reqId.slice(3)}`
+    const order: Order = {
+      id: orderId,
+      kind: 'custom',
+      items: [{ name: r.title, image: r.refs[0] ?? '/images/custom.png', price: r.offeredPrice, qty: 1 }],
+      total: r.offeredPrice,
+      payment: 'prepaid',
+      stage: 3,
+      createdAt: today(),
+      address: s.addresses[0].line,
+      mobile: s.customer.phone,
+      reviewed: false,
+      trackingId: 'Awaiting pickup',
+      vendorId: r.artistId!,
+      customRequestId: reqId,
+    }
+    set((st) => ({ requests: st.requests.map((x) => (x.id === reqId ? { ...x, paid: true, stage: 3, orderId } : x)), orders: [order, ...st.orders] }))
+    get().notify({ to: 'vendor', title: `Payment confirmed for ${reqId}`, body: 'You can begin production.', href: '/vendor/orders' })
+  },
+  advanceCustom: (reqId) => {
+    const r = get().requests.find((x) => x.id === reqId)
+    if (!r || r.stage >= 6) return
+    const next = r.stage + 1
+    set((s) => ({
+      requests: s.requests.map((x) => (x.id === reqId ? { ...x, stage: next } : x)),
+      orders: s.orders.map((o) => (o.customRequestId === reqId ? { ...o, stage: next, trackingId: next >= 5 ? `SR-PLACEHOLDER-${reqId.slice(3)}` : o.trackingId } : o)),
+    }))
+    get().notify({ to: 'customer', title: `Custom order update: ${['', '', '', '', 'Production complete', 'Shipped', 'Delivered'][next] ?? 'Updated'}`, body: r.title, href: `/custom/${reqId}` })
+  },
+  addChange: (reqId, text) => {
+    const r = get().requests.find((x) => x.id === reqId)
+    if (!r || r.changes.length >= 3) return
+    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, changes: [...x.changes, { id: uid('ch'), text, status: 'pending' }] } : x)) }))
+    get().notify({ to: 'vendor', title: `Change request on ${reqId}`, body: text, href: '/vendor/orders' })
+  },
+  decideChange: (reqId, changeId, decision) => {
+    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, changes: x.changes.map((c) => (c.id === changeId ? { ...c, status: decision } : c)) } : x)) }))
+    get().notify({ to: 'customer', title: `Change request ${decision}`, body: `The artist ${decision} your change on ${reqId}.`, href: `/custom/${reqId}` })
+  },
+
+  submitApplication: (a) => {
+    const id = uid('APP')
+    set((s) => ({ applications: [{ ...a, id, status: 'pending', submittedAt: today() }, ...s.applications] }))
+    get().notify({ to: 'admin', title: 'New vendor application', body: `${a.name} — ${a.craft}`, href: '/admin/vendors' })
+    return id
+  },
+  decideApplication: (id, decision) => {
+    const app = get().applications.find((a) => a.id === id)
+    if (!app) return
+    set((s) => ({ applications: s.applications.map((a) => (a.id === id ? { ...a, status: decision } : a)) }))
+    if (decision === 'approved' && !get().vendors.some((v) => v.id === id)) {
+      set((s) => ({
+        vendors: [
+          ...s.vendors,
+          { id, name: app.name, craft: app.craft, location: app.location, image: '/images/artisan-2.png', rating: 0, reviews: 0, categories: app.categories, bio: `${app.craft} from ${app.location}.`, since: 2026 },
+        ],
+      }))
+    }
+    get().notify({ to: 'vendor', title: `Application ${decision}`, body: `${app.name} was ${decision} by Kaarivana.`, href: '/vendor/status' })
+  },
+  vendorLogin: (vendorId) => set({ currentVendorId: vendorId }),
+  vendorLogout: () => set({ currentVendorId: null }),
+  saveProduct: (p) => {
+    if (p.id) {
+      set((s) => ({ products: s.products.map((x) => (x.id === p.id ? { ...x, ...p, id: x.id, price: x.price } : x)) }))
+      return
+    }
+    const id = uid('p')
+    set((s) => ({ products: [...s.products, { ...p, id, rating: 0, reviews: 0, status: 'pending' }] }))
+    get().notify({ to: 'admin', title: 'Product awaiting approval', body: p.name, href: '/admin/products' })
+  },
+  updateStock: (productId, stock) => set((s) => ({ products: s.products.map((x) => (x.id === productId ? { ...x, stock: Math.max(0, stock) } : x)) })),
+  decideProduct: (productId, decision) => {
+    set((s) => ({ products: s.products.map((x) => (x.id === productId ? { ...x, status: decision } : x)) }))
+    const pr = get().products.find((x) => x.id === productId)
+    get().notify({ to: 'vendor', title: `Product ${decision}`, body: `${pr?.name} ${decision === 'approved' ? 'is now live on Kaarivana.' : 'was not approved.'}`, href: '/vendor/products' })
+  },
+  requestPriceRevision: (productId, newPrice, note) => {
+    const pr = get().products.find((x) => x.id === productId)!
+    set((s) => ({ priceRevisions: [{ id: uid('PR'), productId, oldPrice: pr.price, newPrice, status: 'pending', note }, ...s.priceRevisions] }))
+    get().notify({ to: 'admin', title: 'Price revision requested', body: `${pr.name}: ₹${pr.price} → ₹${newPrice}`, href: '/admin/pricing' })
+  },
+  decidePriceRevision: (id, decision) => {
+    const rev = get().priceRevisions.find((r) => r.id === id)
+    if (!rev) return
+    set((s) => ({
+      priceRevisions: s.priceRevisions.map((r) => (r.id === id ? { ...r, status: decision } : r)),
+      products: decision === 'approved' ? s.products.map((x) => (x.id === rev.productId ? { ...x, price: rev.newPrice } : x)) : s.products,
+    }))
+    get().notify({ to: 'vendor', title: `Price revision ${decision}`, body: `₹${rev.oldPrice} → ₹${rev.newPrice}`, href: '/vendor/products' })
+  },
+  requestCancellation: (orderId, reason) => {
+    const s = get()
+    const o = s.orders.find((x) => x.id === orderId)
+    if (!o) return
+    const req = s.requests.find((r) => r.id === o.customRequestId)
+    const calc = computeCancellation(o, req, o.kind === 'custom' && (req?.stage ?? o.stage) === 3 ? 850 : 0)
+    set((st) => ({
+      cancellations: [
+        {
+          id: uid('CN'),
+          orderId,
+          reason,
+          orderTotal: o.total,
+          ...calc,
+          status: 'pending',
+          refundStatus: o.payment === 'prepaid' && calc.refund > 0 ? 'awaiting' : 'not-applicable',
+          payment: o.payment,
+        },
+        ...st.cancellations,
+      ],
+    }))
+    get().notify({ to: 'admin', title: 'Cancellation awaiting review', body: `${orderId} — ${reason}`, href: '/admin/cancellations' })
+  },
+  decideCancellation: (id, decision) => {
+    const c = get().cancellations.find((x) => x.id === id)
+    if (!c) return
+    set((s) => ({
+      cancellations: s.cancellations.map((x) => (x.id === id ? { ...x, status: decision, refundStatus: decision === 'rejected' ? 'not-applicable' : x.refundStatus } : x)),
+      orders: decision === 'approved' ? s.orders.map((o) => (o.id === c.orderId ? { ...o, cancelled: true } : o)) : s.orders,
+    }))
+    get().notify({ to: 'customer', title: `Cancellation ${decision}`, body: decision === 'approved' && c.refund > 0 && c.payment === 'prepaid' ? `Refund of ₹${c.refund.toLocaleString('en-IN')} will be initiated after verification.` : `Order ${c.orderId}`, href: '/account' })
+  },
+  initiateRefund: (id) => {
+    set((s) => ({ cancellations: s.cancellations.map((x) => (x.id === id ? { ...x, refundStatus: 'initiated' } : x)) }))
+    get().toast({ title: 'Refund initiated (simulated)', body: 'No real payment gateway is connected.', tone: 'success' })
+  },
+  setPayout: (id, status) => set((s) => ({ payouts: s.payouts.map((p) => (p.id === id ? { ...p, status } : p)) })),
+  setReviewStatus: (id, status) => set((s) => ({ reviews: s.reviews.map((r) => (r.id === id ? { ...r, status } : r)) })),
+  toggleFeatured: (vendorId) => set((s) => ({ featured: s.featured.includes(vendorId) ? s.featured.filter((f) => f !== vendorId) : [...s.featured, vendorId] })),
+}))
+
+type KVSelector<T> = (state: State & Actions) => T
+
+type KVHook = {
+  <T = State & Actions>(selector?: KVSelector<T>): T
+  getState: typeof useKVStore.getState
+  setState: typeof useKVStore.setState
+  subscribe: typeof useKVStore.subscribe
+}
+
+export const useKV = Object.assign(
+  <T = State & Actions>(selector?: KVSelector<T>) =>
+    useKVStore(useShallow(selector ?? ((state) => state as T))),
+  {
+    getState: useKVStore.getState,
+    setState: useKVStore.setState,
+    subscribe: useKVStore.subscribe,
+  },
+) as KVHook
