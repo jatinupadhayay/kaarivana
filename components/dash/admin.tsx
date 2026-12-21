@@ -121,7 +121,16 @@ function Pricing() {
           const pct = Math.round(((r.newPrice - r.oldPrice) / r.oldPrice) * 100)
           return (
             <tr key={r.id}>
-              <td className={cn(cell, 'font-medium')}>{p?.name}</td>
+              <td className={cell}>
+                {p ? (
+                  <div className="flex min-w-48 items-center gap-3">
+                    <Image src={p.image} alt="" width={44} height={44} className="size-11 shrink-0 rounded-lg object-cover" unoptimized={p.image.startsWith('data:')} />
+                    <span className="font-medium">{p.name}</span>
+                  </div>
+                ) : (
+                  <span className="text-muted-foreground">Product unavailable</span>
+                )}
+              </td>
               <td className={cn(cell, 'tabular-nums')}>{inr(r.oldPrice)}</td>
               <td className={cn(cell, 'tabular-nums font-medium')}>{inr(r.newPrice)}</td>
               <td className={cell}><Badge tone={pct > 0 ? 'warning' : 'info'}>{pct > 0 ? '+' : ''}{pct}%</Badge></td>
@@ -175,7 +184,15 @@ function Orders() {
           return (
             <tr key={o.id}>
               <td className={cn(cell, 'font-mono')}>{o.id}</td>
-              <td className={cell}>{o.items[0].name}{o.trackingId && <p className="mt-1 text-xs text-muted-foreground">Tracking: {o.trackingId}</p>}</td>
+              <td className={cell}>
+                <div className="flex min-w-48 items-center gap-3">
+                  <Image src={o.items[0].image} alt="" width={44} height={44} className="size-11 shrink-0 rounded-lg object-cover" unoptimized={o.items[0].image.startsWith('data:')} />
+                  <div>
+                    <span className="font-medium">{o.items[0].name}</span>
+                    {o.trackingId && <p className="mt-1 text-xs text-muted-foreground">Tracking: {o.trackingId}</p>}
+                  </div>
+                </div>
+              </td>
               <td className={cell}>{s.vendors.find((v) => v.id === o.vendorId)?.name ?? '—'}{request && <p className="mt-1 text-xs text-muted-foreground">{request.responses.length} artist response(s) · {request.artistId ? 'locked to one artist' : 'not yet accepted'}</p>}</td>
               <td className={cell}>+91 {o.mobile}</td>
               <td className={cell}><Badge>{o.payment === 'cod' ? 'COD' : 'Prepaid'}</Badge></td>
