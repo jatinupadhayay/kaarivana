@@ -2,7 +2,7 @@
 
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { seedProducts, vendors as seedVendors, type Product, type Vendor } from '@/lib/data'
+import { CUSTOM_STAGES, seedProducts, vendors as seedVendors, type Product, type Vendor } from '@/lib/data'
 import { uid } from '@/lib/ui'
 
 export type Audience = 'customer' | 'vendor' | 'admin'
@@ -333,11 +333,16 @@ const useKVStore = create<State & Actions>((set, get) => ({
   },
   advanceOrder: (orderId) => {
     const o = get().orders.find((x) => x.id === orderId)
-    if (!o) return
+    if (!o || o.cancelled) return
     const max = o.kind === 'ready' ? 5 : 6
     if (o.stage >= max) return
-    set((s) => ({ orders: s.orders.map((x) => (x.id === orderId ? { ...x, stage: x.stage + 1 } : x)) }))
-    if (o.customRequestId) set((s) => ({ requests: s.requests.map((r) => (r.id === o.customRequestId ? { ...r, stage: Math.min(6, o.stage + 1) } : r)) }))
+    const next = o.stage + 1
+    set((s) => ({
+      orders: s.orders.map((x) => (x.id === orderId ? { ...x, stage: next } : x)),
+      requests: o.customRequestId ? s.requests.map((r) => (r.id === o.customRequestId ? { ...r, stage: Math.min(6, next) } : r)) : s.requests,
+    }))
+    const stages = o.kind === 'ready' ? ['Order placed', 'Accepted', 'Processing', 'Pickup scheduled', 'Out for delivery', 'Delivered'] : CUSTOM_STAGES
+    get().notify({ to: 'customer', title: `${o.kind === 'ready' ? 'Order' : 'Custom order'} ${o.id} updated`, body: stages[next], href: `/account/orders/${o.id}` })
   },
   submitReview: (orderId, rating, text) => {
     const o = get().orders.find((x) => x.id === orderId)
@@ -363,28 +368,39 @@ const useKVStore = create<State & Actions>((set, get) => ({
     return id
   },
   artistAccept: (reqId, vendorId) => {
-    const r = get().requests.find((x) => x.id === reqId)
-    if (!r || r.status !== 'open') {
-      get().toast({ title: 'Request already locked', body: 'Another artist accepted this request first.', tone: 'error' })
+    const s = get()
+    const r = s.requests.find((x) => x.id === reqId)
+    const vendor = s.vendors.find((x) => x.id === vendorId)
+    if (!r || r.status !== 'open' || !vendor?.categories.includes(r.categoryId) || r.responses.some((x) => x.vendorId === vendorId)) {
+      get().toast({ title: 'Request can’t be accepted', body: 'It may be closed, already answered, or outside your craft categories.', tone: 'error' })
       return false
     }
-    set((s) => ({
-      requests: s.requests.map((x) =>
+    set((state) => ({
+      requests: state.requests.map((x) =>
         x.id === reqId ? { ...x, status: 'locked', stage: 2, artistId: vendorId, responses: [...x.responses, { vendorId, decision: 'accepted' }] } : x,
       ),
     }))
-    const v = get().vendors.find((x) => x.id === vendorId)
-    get().notify({ to: 'customer', title: 'An artist accepted your request', body: `${v?.name} accepted at your offered price. Complete prepaid payment to start production.`, href: `/custom/${reqId}` })
+    get().notify({ to: 'customer', title: 'An artist accepted your request', body: `${vendor.name} accepted at your offered price. Complete prepaid payment to start production.`, href: `/custom/${reqId}` })
     return true
   },
   artistReject: (reqId, vendorId, reason) => {
-    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, responses: [...x.responses.filter((rr) => rr.vendorId !== vendorId), { vendorId, decision: 'rejected', reason }] } : x)) }))
-    const r = get().requests.find((x) => x.id === reqId)!
-    const matching = get().vendors.filter((v) => v.categories.includes(r.categoryId))
-    const allRejected = matching.every((m) => r.responses.some((rr) => rr.vendorId === m.id && rr.decision === 'rejected'))
-    if (allRejected && r.status === 'open') {
-      const pricing = r.responses.some((rr) => rr.reason === 'Price too low')
-      set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, status: 'cancelled', cancelReason: pricing ? 'pricing' : 'no-acceptance' } : x)) }))
+    const s = get()
+    const r = s.requests.find((x) => x.id === reqId)
+    const vendor = s.vendors.find((x) => x.id === vendorId)
+    if (!r || r.status !== 'open' || !vendor?.categories.includes(r.categoryId) || r.responses.some((x) => x.vendorId === vendorId)) return
+    const responses = [...r.responses, { vendorId, decision: 'rejected' as const, reason }]
+    const matching = s.vendors.filter((v) => v.categories.includes(r.categoryId))
+    const allRejected = matching.every((m) => responses.some((response) => response.vendorId === m.id && response.decision === 'rejected'))
+    const pricing = responses.some((response) => response.reason === 'Price too low')
+    set((state) => ({
+      requests: state.requests.map((x) => x.id === reqId ? {
+        ...x,
+        responses,
+        ...(allRejected ? { status: 'cancelled' as const, cancelReason: pricing ? 'pricing' as const : 'no-acceptance' as const } : {}),
+      } : x),
+    }))
+    get().notify({ to: 'vendor', title: 'Custom request declined', body: `${r.title} — your response was recorded.`, href: '/vendor/requests' })
+    if (allRejected) {
       get().notify({
         to: 'customer',
         title: 'Custom request cancelled',
@@ -394,7 +410,9 @@ const useKVStore = create<State & Actions>((set, get) => ({
     }
   },
   simulateNoAcceptance: (reqId) => {
-    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId && x.status === 'open' ? { ...x, status: 'cancelled', cancelReason: 'no-acceptance' } : x)) }))
+    const request = get().requests.find((x) => x.id === reqId)
+    if (!request || request.status !== 'open') return
+    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, status: 'cancelled', cancelReason: 'no-acceptance' } : x)) }))
     get().notify({ to: 'customer', title: 'Custom request cancelled', body: 'No artist accepted within the response window.', href: `/custom/${reqId}` })
   },
   payCustom: (reqId) => {
@@ -422,23 +440,28 @@ const useKVStore = create<State & Actions>((set, get) => ({
   },
   advanceCustom: (reqId) => {
     const r = get().requests.find((x) => x.id === reqId)
-    if (!r || r.stage >= 6) return
+    const order = get().orders.find((x) => x.customRequestId === reqId)
+    if (!r || r.status !== 'locked' || !r.paid || !order || order.cancelled || r.stage >= 6) return
     const next = r.stage + 1
     set((s) => ({
       requests: s.requests.map((x) => (x.id === reqId ? { ...x, stage: next } : x)),
       orders: s.orders.map((o) => (o.customRequestId === reqId ? { ...o, stage: next, trackingId: next >= 5 ? `SR-PLACEHOLDER-${reqId.slice(3)}` : o.trackingId } : o)),
     }))
-    get().notify({ to: 'customer', title: `Custom order update: ${['', '', '', '', 'Production complete', 'Shipped', 'Delivered'][next] ?? 'Updated'}`, body: r.title, href: `/custom/${reqId}` })
+    get().notify({ to: 'customer', title: `Custom order update: ${CUSTOM_STAGES[next]}`, body: r.title, href: `/custom/${reqId}` })
   },
   addChange: (reqId, text) => {
     const r = get().requests.find((x) => x.id === reqId)
-    if (!r || r.changes.length >= 3) return
-    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, changes: [...x.changes, { id: uid('ch'), text, status: 'pending' }] } : x)) }))
-    get().notify({ to: 'vendor', title: `Change request on ${reqId}`, body: text, href: '/vendor/orders' })
+    const cleanText = text.trim()
+    if (!r || r.status !== 'locked' || r.stage >= 5 || r.changes.length >= 3 || cleanText.length < 5) return
+    set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, changes: [...x.changes, { id: uid('ch'), text: cleanText, status: 'pending' }] } : x)) }))
+    get().notify({ to: 'vendor', title: `Change request on ${reqId}`, body: cleanText, href: '/vendor/orders' })
   },
   decideChange: (reqId, changeId, decision) => {
+    const request = get().requests.find((x) => x.id === reqId)
+    const change = request?.changes.find((x) => x.id === changeId)
+    if (!request || request.status !== 'locked' || !change || change.status !== 'pending') return
     set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, changes: x.changes.map((c) => (c.id === changeId ? { ...c, status: decision } : c)) } : x)) }))
-    get().notify({ to: 'customer', title: `Change request ${decision}`, body: `The artist ${decision} your change on ${reqId}.`, href: `/custom/${reqId}` })
+    get().notify({ to: 'customer', title: `Change request ${decision}`, body: `The artist ${decision} your change: “${change.text}”`, href: `/custom/${reqId}` })
   },
 
   submitApplication: (a) => {

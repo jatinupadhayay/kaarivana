@@ -290,10 +290,26 @@ function VendorRequests({ vendorId }: { vendorId: string }) {
   const [rejecting, setRejecting] = useState<string | null>(null)
   const [reason, setReason] = useState<string>(REJECTION_REASONS[0])
   const incoming = requests.filter((r) => r.status === 'open' && vendor.categories.includes(r.categoryId) && !r.responses.some((x) => x.vendorId === vendorId))
+  const accepted = requests.filter((r) => r.status === 'locked' && r.artistId === vendorId)
+  const declined = requests.filter((r) => vendor.categories.includes(r.categoryId) && r.responses.some((x) => x.vendorId === vendorId && x.decision === 'rejected'))
   const closed = requests.filter((r) => vendor.categories.includes(r.categoryId) && r.status === 'locked' && r.artistId !== vendorId)
   return (
     <>
       <PageTitle title="Incoming custom requests" body={`Matched to your categories: ${vendor.categories.map((c) => getCategory(c)?.name).join(', ')}. First valid acceptance wins.`} />
+      {accepted.length > 0 && (
+        <section className="mb-8 flex flex-col gap-3" aria-labelledby="accepted-requests-heading">
+          <h2 id="accepted-requests-heading" className="font-serif text-xl font-semibold">Accepted by you</h2>
+          <ul className="grid gap-3 md:grid-cols-2">
+            {accepted.map((r) => (
+              <li key={r.id} className="flex flex-col gap-3 rounded-2xl border border-secondary/30 bg-secondary/5 p-4">
+                <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3"><h3 className="font-medium">{r.title}</h3><StatusBadge status={r.paid ? 'approved' : 'pending'} label={r.paid ? 'Paid · in production' : 'Awaiting customer payment'} /></div>
+                <p className="text-sm text-muted-foreground">{inr(r.offeredPrice)} · Customer contact details stay private.</p>
+                <Link href="/vendor/orders" className={btn('outline', 'sm', 'w-fit')}>Open orders</Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {incoming.length === 0 ? <EmptyState title="No open requests" body="New requests matching your craft will appear here." /> : (
         <ul className="grid gap-4 md:grid-cols-2">
           {incoming.map((r) => (
@@ -316,8 +332,14 @@ function VendorRequests({ vendorId }: { vendorId: string }) {
       {closed.length > 0 && (
         <div className="mt-10">
           <h2 className="mb-3 font-serif text-xl font-semibold">Closed to you</h2>
-          <ul className="flex flex-col gap-2">{closed.map((r) => <li key={r.id} className="flex items-center justify-between rounded-xl border border-border bg-card p-3 text-sm"><span>{r.title}</span><Badge>Locked by another artist</Badge></li>)}</ul>
+          <ul className="flex flex-col gap-2">{closed.map((r) => <li key={r.id} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm"><span>{r.title}</span><Badge>Locked by another artist</Badge></li>)}</ul>
         </div>
+      )}
+      {declined.length > 0 && (
+        <section className="mt-10" aria-labelledby="declined-requests-heading">
+          <h2 id="declined-requests-heading" className="mb-3 font-serif text-xl font-semibold">Your response history</h2>
+          <ul className="flex flex-col gap-2">{declined.map((r) => <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm"><span className="min-w-0 flex-1">{r.title}</span><StatusBadge status={r.status === 'cancelled' ? 'cancelled' : 'rejected'} label={r.status === 'cancelled' ? 'Request closed' : 'You declined'} /></li>)}</ul>
+        </section>
       )}
       <Modal open={!!rejecting} onClose={() => setRejecting(null)} title="Reject request" footer={<><button onClick={() => setRejecting(null)} className={btn('ghost')}>Cancel</button><button onClick={() => { artistReject(rejecting!, vendorId, reason); setRejecting(null); toast({ title: 'Request declined', tone: 'info' }) }} className={btn('danger')}>Confirm rejection</button></>}>
         <fieldset className="flex flex-col gap-2">
