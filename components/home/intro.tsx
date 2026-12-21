@@ -27,13 +27,8 @@ export function Intro() {
       onClick={() => setSeen()}
     >
       <div className="kv-fade-up">
-        <LogoMark className="size-16 text-xs" />
+        <LogoMark className="size-64 shadow-sm md:size-72" />
       </div>
-      <p className="kv-logo-reveal font-serif text-5xl font-semibold text-foreground md:text-6xl">Kaarivana</p>
-      <div className="kv-stitch kv-draw w-40 rounded-full" style={{ animationDelay: '0.6s' }} />
-      <p className="kv-fade-up text-xs uppercase tracking-[0.3em] text-muted-foreground" style={{ animationDelay: '0.9s' }}>
-        Handmade by India’s artisans
-      </p>
     </div>
   )
 }

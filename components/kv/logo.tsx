@@ -1,21 +1,20 @@
+import Image from 'next/image'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 
-/**
- * Temporary logo placeholder. Swap the dashed mark for the official Kaarivana logo file
- * (e.g. /public/brand/kaarivana-logo.svg) once it is provided.
- */
+const logoSrc = 'https://hebbkx1anhila5yf.public.blob.vercel-storage.com/WhatsApp%20Image%202026-12-22%20at%2012.44.07%20AM-OCrDQHfxj3PRMJRiGpXvzXTczxyf8n.jpeg'
+
 export function LogoMark({ className }: { className?: string }) {
   return (
-    <span
+    <Image
+      src={logoSrc}
+      alt=""
+      width={1600}
+      height={1600}
+      unoptimized
       aria-hidden="true"
-      className={cn(
-        'flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-dashed border-primary/60 font-mono text-[8px] font-semibold uppercase tracking-widest text-primary',
-        className,
-      )}
-    >
-      Logo
-    </span>
+      className={cn('size-9 shrink-0 rounded-full object-cover', className)}
+    />
   )
 }
 
