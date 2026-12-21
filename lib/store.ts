@@ -548,6 +548,11 @@ const useKVStore = create<State & Actions>((set, get) => ({
     get().notify({ to: 'customer', title: `Cancellation ${decision}`, body: decision === 'approved' && c.refund > 0 && c.payment === 'prepaid' ? `Refund of ₹${c.refund.toLocaleString('en-IN')} will be initiated after verification.` : `Order ${c.orderId}`, href: '/account' })
   },
   initiateRefund: (id) => {
+    const cancellation = get().cancellations.find((item) => item.id === id)
+    if (!cancellation || cancellation.status !== 'approved' || cancellation.payment !== 'prepaid' || cancellation.refundStatus !== 'awaiting' || cancellation.refund <= 0) {
+      get().toast({ title: 'Refund cannot be initiated', body: 'Approve the eligible prepaid cancellation and verify the amount first.', tone: 'error' })
+      return
+    }
     set((s) => ({ cancellations: s.cancellations.map((x) => (x.id === id ? { ...x, refundStatus: 'initiated' } : x)) }))
     get().toast({ title: 'Refund initiated (simulated)', body: 'No real payment gateway is connected.', tone: 'success' })
   },

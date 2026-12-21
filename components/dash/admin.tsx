@@ -3,7 +3,7 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useState } from 'react'
-import { BadgeIndianRupee, Ban, ClipboardList, LayoutDashboard, MessageSquareText, Package, RefreshCcw, Sparkles, Store, Tag, Users } from 'lucide-react'
+import { BadgeIndianRupee, Ban, ClipboardList, LayoutDashboard, MessageSquareText, Package, RefreshCcw, Search, Sparkles, Store, Tag, Users } from 'lucide-react'
 import { CUSTOM_STAGES, getCategory, READY_STAGES } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { btn, inr } from '@/lib/ui'
@@ -139,23 +139,48 @@ function Pricing() {
 function Orders() {
   const s = useKV()
   const [tab, setTab] = useState<'ready' | 'custom'>('ready')
-  const list = s.orders.filter((o) => o.kind === tab)
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const list = s.orders.filter((o) => {
+    const matchesKind = o.kind === tab
+    const matchesQuery = `${o.id} ${o.items.map((item) => item.name).join(' ')} ${o.mobile} ${s.vendors.find((v) => v.id === o.vendorId)?.name ?? ''}`.toLowerCase().includes(query.toLowerCase())
+    const stages = o.kind === 'ready' ? READY_STAGES : CUSTOM_STAGES
+    const matchesStatus = statusFilter === 'all' || (statusFilter === 'cancelled' ? o.cancelled : !o.cancelled && stages[o.stage]?.toLowerCase() === statusFilter)
+    return matchesKind && matchesQuery && matchesStatus
+  })
   return (
     <>
-      <PageTitle title="Orders" body="Full visibility across artists. Shipping integration is a Shiprocket placeholder." />
-      <Tabs className="mb-6" value={tab} onChange={setTab} tabs={[{ value: 'ready', label: 'Ready-made', count: s.orders.filter((o) => o.kind === 'ready').length }, { value: 'custom', label: 'Custom', count: s.orders.filter((o) => o.kind === 'custom').length }]} />
-      <Table head={['Order', 'Item', 'Artist', 'Customer mobile', 'Payment', 'Total', 'Status']} empty={!list.length}>
+      <PageTitle title="Orders" body="Search every order, monitor the shipment placeholder and advance the demo status when verified." />
+      <Tabs className="mb-6" value={tab} onChange={(value) => { setTab(value); setStatusFilter('all'); setQuery('') }} tabs={[{ value: 'ready', label: 'Ready-made', count: s.orders.filter((o) => o.kind === 'ready').length }, { value: 'custom', label: 'Custom', count: s.orders.filter((o) => o.kind === 'custom').length }]} />
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+        <label className="flex flex-1 items-center gap-2 rounded-xl border border-border bg-card px-3">
+          <Search aria-hidden="true" className="size-4 text-muted-foreground" />
+          <span className="sr-only">Search orders</span>
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Order ID, item, artist or mobile" className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
+        </label>
+        <label className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm">
+          <span className="text-muted-foreground">Status</span>
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-11 bg-transparent font-medium outline-none" aria-label="Filter orders by status">
+            <option value="all">All</option>
+            {(tab === 'ready' ? READY_STAGES : CUSTOM_STAGES).map((stage) => <option key={stage} value={stage.toLowerCase()}>{stage}</option>)}
+            <option value="cancelled">Cancelled</option>
+          </select>
+        </label>
+      </div>
+      <Table head={['Order', 'Item', 'Artist', 'Customer mobile', 'Payment', 'Total', 'Status / action']} empty={!list.length}>
         {list.map((o) => {
           const stages = o.kind === 'ready' ? READY_STAGES : CUSTOM_STAGES
+          const request = o.customRequestId ? s.requests.find((r) => r.id === o.customRequestId) : undefined
+          const canAdvance = !o.cancelled && o.stage < stages.length - 1
           return (
             <tr key={o.id}>
               <td className={cn(cell, 'font-mono')}>{o.id}</td>
-              <td className={cell}>{o.items[0].name}</td>
-              <td className={cell}>{s.vendors.find((v) => v.id === o.vendorId)?.name ?? '—'}</td>
+              <td className={cell}>{o.items[0].name}{o.trackingId && <p className="mt-1 text-xs text-muted-foreground">Tracking: {o.trackingId}</p>}</td>
+              <td className={cell}>{s.vendors.find((v) => v.id === o.vendorId)?.name ?? '—'}{request && <p className="mt-1 text-xs text-muted-foreground">{request.responses.length} artist response(s) · {request.artistId ? 'locked to one artist' : 'not yet accepted'}</p>}</td>
               <td className={cell}>+91 {o.mobile}</td>
               <td className={cell}><Badge>{o.payment === 'cod' ? 'COD' : 'Prepaid'}</Badge></td>
               <td className={cn(cell, 'tabular-nums')}>{inr(o.total)}</td>
-              <td className={cell}>{o.cancelled ? <Badge tone="danger">Cancelled</Badge> : <Badge tone="brand">{stages[o.stage]}</Badge>}</td>
+              <td className={cell}>{o.cancelled ? <Badge tone="danger">Cancelled</Badge> : <div className="flex min-w-36 flex-col items-start gap-2"><Badge tone="brand">{stages[o.stage]}</Badge>{canAdvance && <button type="button" onClick={() => s.advanceOrder(o.id)} className={btn('outline', 'sm')}>Advance status</button>}</div>}</td>
             </tr>
           )
         })}
@@ -213,7 +238,8 @@ function Cancellations() {
               </dl>
               <div className="flex flex-wrap items-center gap-2">
                 {c.status === 'pending' && <><button onClick={() => s.decideCancellation(c.id, 'approved')} className={btn('success', 'sm')}>Approve</button><button onClick={() => s.decideCancellation(c.id, 'rejected')} className={btn('danger', 'sm')}>Reject</button></>}
-                {c.refundStatus === 'awaiting' && <button onClick={() => { s.initiateRefund(c.id); s.toast({ title: 'Refund initiated (simulated)', body: inr(c.refund), tone: 'success' }) }} className={btn('primary', 'sm')}><RefreshCcw /> Initiate refund</button>}
+                {c.refundStatus === 'awaiting' && c.status === 'approved' && <button onClick={() => { s.initiateRefund(c.id); s.toast({ title: 'Refund initiated (simulated)', body: inr(c.refund), tone: 'success' }) }} className={btn('primary', 'sm')}><RefreshCcw /> Initiate refund</button>}
+                {c.refundStatus === 'awaiting' && c.status === 'pending' && <Badge tone="warning">Approve cancellation before refund</Badge>}
                 {c.refundStatus === 'initiated' && <Badge tone="success">Refund initiated</Badge>}
                 {c.refundStatus === 'not-applicable' && c.status !== 'pending' && <Badge>No refund applicable</Badge>}
               </div>
