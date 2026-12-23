@@ -4,11 +4,11 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useState } from 'react'
 import { BadgeIndianRupee, Ban, ClipboardList, LayoutDashboard, MessageSquareText, Package, RefreshCcw, Search, Sparkles, Store, Tag, Users } from 'lucide-react'
-import { CUSTOM_STAGES, getCategory, READY_STAGES } from '@/lib/data'
+import { CUSTOM_STAGES, getCategory, getCustomerPrice, READY_STAGES, type Product } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { btn, inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
-import { Badge, DemoTag, StatusBadge, Tabs } from '@/components/kv/primitives'
+import { Badge, DemoTag, Field, Modal, StatusBadge, Tabs } from '@/components/kv/primitives'
 import { DashShell, PageTitle, Stat, Table } from '@/components/dash/shell'
 
 const cell = 'px-4 py-3'
@@ -19,7 +19,7 @@ function Overview() {
   const queues = [
     { label: 'Vendor applications', n: s.applications.filter((a) => a.status === 'pending').length, href: '/admin/vendors' },
     { label: 'Products to approve', n: s.products.filter((p) => p.status === 'pending').length, href: '/admin/products' },
-    { label: 'Price revisions', n: s.priceRevisions.filter((p) => p.status === 'pending').length, href: '/admin/pricing' },
+    { label: 'Price revisions', n: s.priceRevisions.filter((p) => p.status === 'pending' || p.status === 'artist-countered').length, href: '/admin/pricing' },
     { label: 'Cancellations', n: s.cancellations.filter((c) => c.status === 'pending').length, href: '/admin/cancellations' },
     { label: 'Refunds to initiate', n: s.cancellations.filter((c) => c.refundStatus === 'awaiting').length, href: '/admin/cancellations' },
   ]
@@ -50,6 +50,7 @@ function Overview() {
 function Vendors() {
   const s = useKV()
   const [tab, setTab] = useState<'pending' | 'all'>('pending')
+  const [terms, setTerms] = useState<Record<string, string>>({})
   return (
     <>
       <PageTitle title="Vendors" body="Approve or reject applications. Only approved artists can sign in and sell." />
@@ -64,7 +65,13 @@ function Vendors() {
               <td className={cell}>{a.categories.map((c) => getCategory(c)?.name).join(', ')}</td>
               <td className={cell}>{a.submittedAt}</td>
               <td className={cell}><StatusBadge status={a.status} /></td>
-              <td className={cn(cell, 'text-right')}>{a.status === 'pending' && <div className="flex justify-end gap-1"><button onClick={() => s.decideApplication(a.id, 'approved')} className={btn('success', 'sm')}>Approve</button><button onClick={() => s.decideApplication(a.id, 'rejected')} className={btn('danger', 'sm')}>Reject</button></div>}</td>
+              <td className={cn(cell, 'min-w-64')}>
+                {a.status === 'pending' ? <div className="flex flex-col gap-2">
+                  <label className="sr-only" htmlFor={`application-terms-${a.id}`}>Terms or message for {a.name}</label>
+                  <textarea id={`application-terms-${a.id}`} value={terms[a.id] ?? ''} onChange={(event) => setTerms((current) => ({ ...current, [a.id]: event.target.value.slice(0, 500) }))} maxLength={500} rows={2} className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" placeholder="Optional terms or message for this applicant" />
+                  <div className="flex justify-end gap-1"><button onClick={() => s.decideApplication(a.id, 'approved', terms[a.id])} className={btn('success', 'sm')}>Approve with terms</button><button onClick={() => s.decideApplication(a.id, 'rejected', terms[a.id])} className={btn('danger', 'sm')}>Reject with terms</button></div>
+                </div> : a.adminTerms && <p className="max-w-64 text-xs text-muted-foreground">Admin terms: {a.adminTerms}</p>}
+              </td>
             </tr>
           ))}
         </Table>
@@ -88,34 +95,59 @@ function Vendors() {
 function Products() {
   const s = useKV()
   const [tab, setTab] = useState<'pending' | 'all'>('pending')
+  const [reviewProduct, setReviewProduct] = useState<Product | null>(null)
+  const [customerPrice, setCustomerPrice] = useState('')
+  const [compareAtPrice, setCompareAtPrice] = useState('')
+  const [priceError, setPriceError] = useState('')
   const list = s.products.filter((p) => (tab === 'pending' ? p.status === 'pending' : true))
   return (
     <>
       <PageTitle title="Products" body="New listings stay hidden from customers until approved." />
       <Tabs className="mb-6" value={tab} onChange={setTab} tabs={[{ value: 'pending', label: 'Awaiting approval', count: s.products.filter((p) => p.status === 'pending').length }, { value: 'all', label: 'All products' }]} />
-      <Table head={['Product', 'Artist', 'Category', 'Price', 'Stock', 'Status', '']} empty={!list.length}>
+      <Table head={['Product', 'Artist', 'Category', 'Artist cost', 'Customer price', 'Stock', 'Status', '']} empty={!list.length}>
         {list.map((p) => (
           <tr key={p.id}>
             <td className={cell}><div className="flex items-center gap-3"><Image src={p.image} alt="" width={40} height={40} className="size-10 rounded-lg object-cover" unoptimized={p.image.startsWith('data:')} /><span className="font-medium">{p.name}</span></div></td>
             <td className={cell}>{s.vendors.find((v) => v.id === p.vendorId)?.name}</td>
             <td className={cell}>{getCategory(p.categoryId)?.name}</td>
             <td className={cn(cell, 'tabular-nums')}>{inr(p.price)}</td>
+            <td className={cn(cell, 'tabular-nums')}>{p.customerPrice ? inr(getCustomerPrice(p)) : 'Set on approval'}{p.compareAtPrice && p.customerPrice && <span className="block text-xs text-muted-foreground line-through">{inr(p.compareAtPrice)}</span>}</td>
             <td className={cell}>{p.stock}</td>
             <td className={cell}><StatusBadge status={p.status} /></td>
-            <td className={cn(cell, 'text-right')}>{p.status === 'pending' && <div className="flex justify-end gap-1"><button onClick={() => s.decideProduct(p.id, 'approved')} className={btn('success', 'sm')}>Approve</button><button onClick={() => s.decideProduct(p.id, 'rejected')} className={btn('danger', 'sm')}>Reject</button></div>}</td>
+            <td className={cn(cell, 'text-right')}>{p.status === 'pending' && <div className="flex justify-end gap-1"><button onClick={() => { setReviewProduct(p); setCustomerPrice(String(getCustomerPrice(p))); setCompareAtPrice(''); setPriceError('') }} className={btn('success', 'sm')}>Set price & approve</button><button onClick={() => s.decideProduct(p.id, 'rejected')} className={btn('danger', 'sm')}>Reject</button></div>}</td>
           </tr>
         ))}
       </Table>
+      <Modal open={!!reviewProduct} onClose={() => setReviewProduct(null)} title="Approve product listing" footer={<><button onClick={() => setReviewProduct(null)} className={btn('ghost')}>Cancel</button><button onClick={() => {
+        if (!reviewProduct) return
+        const retail = Number(customerPrice)
+        const compare = compareAtPrice ? Number(compareAtPrice) : undefined
+        if (!Number.isSafeInteger(retail) || retail <= 0 || retail > 5000000) return setPriceError('Enter a customer selling price from ₹1 to ₹50,00,000.')
+        if (compare !== undefined && (!Number.isSafeInteger(compare) || compare <= retail)) return setPriceError('The crossed-out price must be a valid amount higher than the selling price.')
+        if (!s.decideProduct(reviewProduct.id, 'approved', retail, compare)) return setPriceError('Could not approve this listing. Check the prices and try again.')
+        setReviewProduct(null)
+      }} className={btn('primary')}>Approve listing</button></>}>
+        {reviewProduct && <div className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">Artist purchase price: <span className="font-semibold text-foreground">{inr(reviewProduct.price)}</span>. Set Kaarivana&apos;s customer-facing price separately.</p>
+          <Field label="Customer selling price (₹)" htmlFor="customer-selling-price"><input id="customer-selling-price" inputMode="numeric" value={customerPrice} onChange={(event) => setCustomerPrice(event.target.value.replace(/\D/g, ''))} className="h-11 w-full rounded-lg border border-input bg-background px-3" /></Field>
+          <Field label="Optional crossed-out price (₹)" htmlFor="compare-at-price" hint="For example, show ₹499 crossed out beside a ₹399 selling price."><input id="compare-at-price" inputMode="numeric" value={compareAtPrice} onChange={(event) => setCompareAtPrice(event.target.value.replace(/\D/g, ''))} className="h-11 w-full rounded-lg border border-input bg-background px-3" /></Field>
+          {priceError && <p role="alert" className="text-sm text-destructive">{priceError}</p>}
+        </div>}
+      </Modal>
     </>
   )
 }
 
 function Pricing() {
   const s = useKV()
+  const [counterPrices, setCounterPrices] = useState<Record<string, string>>({})
+  const [terms, setTerms] = useState<Record<string, string>>({})
+  const [feedback, setFeedback] = useState('')
   return (
     <>
-      <PageTitle title="Price revisions" body="Artists can’t change live prices directly. Approve to apply the new price." />
-      <Table head={['Product', 'Current', 'Requested', 'Change', 'Reason', 'Status', '']} empty={!s.priceRevisions.length}>
+      <PageTitle title="Price revisions" body="Negotiate the artist’s purchase price. Approved customer selling prices remain independently set by Kaarivana." />
+      {feedback && <p role="status" className="mb-3 text-sm text-muted-foreground">{feedback}</p>}
+      <Table head={['Product', 'Current artist price', 'Artist request', 'Change', 'Reason / terms', 'Status', 'Admin decision']} empty={!s.priceRevisions.length}>
         {s.priceRevisions.map((r) => {
           const p = s.products.find((x) => x.id === r.productId)
           const pct = Math.round(((r.newPrice - r.oldPrice) / r.oldPrice) * 100)
@@ -136,7 +168,21 @@ function Pricing() {
               <td className={cell}><Badge tone={pct > 0 ? 'warning' : 'info'}>{pct > 0 ? '+' : ''}{pct}%</Badge></td>
               <td className={cn(cell, 'text-muted-foreground')}>{r.note}</td>
               <td className={cell}><StatusBadge status={r.status} /></td>
-              <td className={cn(cell, 'text-right')}>{r.status === 'pending' && <div className="flex justify-end gap-1"><button onClick={() => s.decidePriceRevision(r.id, 'approved')} className={btn('success', 'sm')}>Approve</button><button onClick={() => s.decidePriceRevision(r.id, 'rejected')} className={btn('danger', 'sm')}>Reject</button></div>}</td>
+              <td className={cn(cell, 'min-w-64')}>
+                {r.adminCounterPrice && <p className="mb-1 text-xs">Admin proposal: {inr(r.adminCounterPrice)}{r.adminTerms ? ` · ${r.adminTerms}` : ''}</p>}
+                {r.artistCounterPrice && <p className="mb-1 text-xs font-medium">Artist counter: {inr(r.artistCounterPrice)}</p>}
+                {['pending', 'artist-countered'].includes(r.status) ? <div className="flex flex-col gap-2">
+                  <label className="sr-only" htmlFor={`counter-price-${r.id}`}>Counter price for {p?.name}</label>
+                  <input id={`counter-price-${r.id}`} inputMode="numeric" value={counterPrices[r.id] ?? (r.status === 'artist-countered' ? String(r.artistCounterPrice ?? '') : '')} onChange={(event) => setCounterPrices((current) => ({ ...current, [r.id]: event.target.value.replace(/\D/g, '') }))} className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" placeholder="Your artist purchase price" />
+                  <label className="sr-only" htmlFor={`counter-terms-${r.id}`}>Terms for {p?.name}</label>
+                  <textarea id={`counter-terms-${r.id}`} value={terms[r.id] ?? r.adminTerms ?? ''} onChange={(event) => setTerms((current) => ({ ...current, [r.id]: event.target.value.slice(0, 500) }))} maxLength={500} rows={2} className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" placeholder="Optional terms for the artist" />
+                  <div className="flex flex-wrap justify-end gap-1">
+                    <button onClick={() => { const value = Number(counterPrices[r.id] ?? (r.status === 'artist-countered' ? r.artistCounterPrice : '')); if (!Number.isSafeInteger(value) || value < 1) return setFeedback('Enter a valid positive rupee amount before sending a counter.'); s.counterPriceRevision(r.id, value, terms[r.id] ?? r.adminTerms ?? ''); setFeedback('Kaarivana counter sent to artist for confirmation.') }} className={btn('outline', 'sm')}>Send counter</button>
+                    <button onClick={() => s.decidePriceRevision(r.id, 'approved')} className={btn('success', 'sm')}>{r.status === 'artist-countered' ? 'Accept artist counter' : 'Accept request'}</button>
+                    <button onClick={() => s.decidePriceRevision(r.id, 'rejected')} className={btn('danger', 'sm')}>Reject</button>
+                  </div>
+                </div> : r.status === 'admin-countered' ? <span className="text-xs text-muted-foreground">Awaiting artist confirmation or counter-offer</span> : null}
+              </td>
             </tr>
           )
         })}
@@ -371,7 +417,7 @@ export function AdminPanel({ section }: { section?: string }) {
         { href: '/admin', label: 'Overview', icon: LayoutDashboard },
         { href: '/admin/vendors', label: 'Vendors', icon: Store, count: s.applications.filter((a) => a.status === 'pending').length },
         { href: '/admin/products', label: 'Products', icon: Package, count: s.products.filter((p) => p.status === 'pending').length },
-        { href: '/admin/pricing', label: 'Price revisions', icon: Tag, count: s.priceRevisions.filter((p) => p.status === 'pending').length },
+        { href: '/admin/pricing', label: 'Price revisions', icon: Tag, count: s.priceRevisions.filter((p) => p.status === 'pending' || p.status === 'artist-countered').length },
         { href: '/admin/orders', label: 'Orders', icon: ClipboardList },
         { href: '/admin/custom', label: 'Custom requests', icon: MessageSquareText },
         { href: '/admin/cancellations', label: 'Cancellations', icon: RefreshCcw, count: s.cancellations.filter((c) => c.status === 'pending' || c.refundStatus === 'awaiting').length },

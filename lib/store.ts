@@ -29,6 +29,7 @@ export type ArtistResponse = { vendorId: string; decision: 'accepted' | 'rejecte
 export type CustomRequest = {
   id: string
   categoryId: string
+  categoryDetails?: string
   title: string
   description: string
   refs: string[]
@@ -57,8 +58,9 @@ export type VendorApplication = {
   categories: string[]
   status: 'pending' | 'approved' | 'rejected'
   submittedAt: string
+  adminTerms?: string
 }
-export type PriceRevision = { id: string; productId: string; oldPrice: number; newPrice: number; status: 'pending' | 'approved' | 'rejected'; note: string }
+export type PriceRevision = { id: string; productId: string; oldPrice: number; newPrice: number; status: 'pending' | 'admin-countered' | 'artist-countered' | 'approved' | 'rejected'; note: string; adminCounterPrice?: number; artistCounterPrice?: number; adminTerms?: string }
 export type Cancellation = {
   id: string
   orderId: string
@@ -134,7 +136,7 @@ type Actions = {
   placeOrder: (payment: 'cod' | 'prepaid', address: string, mobile: string, itemsOverride?: CartItem[]) => string
   advanceOrder: (orderId: string) => void
   submitReview: (orderId: string, rating: number, text: string) => void
-  createRequest: (r: Pick<CustomRequest, 'categoryId' | 'title' | 'description' | 'refs' | 'offeredPrice' | 'deadline'>) => string
+  createRequest: (r: Pick<CustomRequest, 'categoryId' | 'title' | 'description' | 'refs' | 'offeredPrice' | 'deadline'> & { categoryDetails?: string }) => string
   artistAccept: (reqId: string, vendorId: string) => boolean
   artistReject: (reqId: string, vendorId: string, reason: string) => void
   simulateNoAcceptance: (reqId: string) => void
@@ -143,14 +145,16 @@ type Actions = {
   addChange: (reqId: string, text: string) => void
   decideChange: (reqId: string, changeId: string, decision: 'accepted' | 'rejected') => void
   submitApplication: (a: Omit<VendorApplication, 'id' | 'status' | 'submittedAt'>) => string
-  decideApplication: (id: string, decision: 'approved' | 'rejected') => void
+  decideApplication: (id: string, decision: 'approved' | 'rejected', terms?: string) => void
   vendorLogin: (vendorId: string) => void
   vendorLogout: () => void
   saveProduct: (p: Omit<Product, 'id' | 'rating' | 'reviews' | 'status'> & { id?: string }) => void
   updateStock: (productId: string, stock: number) => void
-  decideProduct: (productId: string, decision: 'approved' | 'rejected') => void
+  decideProduct: (productId: string, decision: 'approved' | 'rejected', customerPrice?: number, compareAtPrice?: number) => boolean
   requestPriceRevision: (productId: string, newPrice: number, note: string) => void
   decidePriceRevision: (id: string, decision: 'approved' | 'rejected') => void
+  counterPriceRevision: (id: string, price: number, terms: string) => void
+  respondPriceRevision: (id: string, decision: 'accepted' | 'countered' | 'rejected', counterPrice?: number) => void
   requestCancellation: (orderId: string, reason: string) => void
   decideCancellation: (id: string, decision: 'approved' | 'rejected') => void
   initiateRefund: (id: string) => void
@@ -313,7 +317,7 @@ const useKVStore = create<State & Actions>((set, get) => ({
     const lines = itemsOverride ?? s.cart
     const items: OrderItem[] = lines.map((c) => {
       const pr = s.products.find((x) => x.id === c.productId)!
-      return { productId: pr.id, name: pr.name, image: pr.image, price: pr.price, qty: c.qty, customization: c.customization }
+      return { productId: pr.id, name: pr.name, image: pr.image, price: pr.customerPrice ?? pr.price, qty: c.qty, customization: c.customization }
     })
     const total = items.reduce((a, i) => a + i.price * i.qty, 0)
     const id = uid('KV')
@@ -363,8 +367,9 @@ const useKVStore = create<State & Actions>((set, get) => ({
     const id = uid('CR')
     set((s) => ({ requests: [{ ...r, id, status: 'open', stage: 1, responses: [], changes: [], paid: false, createdAt: today() }, ...s.requests] }))
     const matching = get().vendors.filter((v) => v.categories.includes(r.categoryId))
-    get().notify({ to: 'customer', title: 'Custom request sent', body: `Shared with ${matching.length} matching artist(s).`, href: `/custom/${id}` })
-    get().notify({ to: 'vendor', title: 'New custom request matches your craft', body: `${r.title} — offered ₹${r.offeredPrice.toLocaleString('en-IN')}`, href: '/vendor/requests' })
+    get().notify({ to: 'customer', title: 'Custom request sent', body: r.categoryId === 'other' ? 'The Kaarivana team will review your request and match it with an artist.' : `Shared with ${matching.length} matching artist(s).`, href: `/custom/${id}` })
+    if (r.categoryId === 'other') get().notify({ to: 'admin', title: 'Custom request needs manual matching', body: `${r.title} · ${r.categoryDetails ?? 'Other craft'}`, href: '/admin/custom' })
+    else get().notify({ to: 'vendor', title: 'New custom request matches your craft', body: `${r.title} — offered ₹${r.offeredPrice.toLocaleString('en-IN')}`, href: '/vendor/requests' })
     return id
   },
   artistAccept: (reqId, vendorId) => {
@@ -470,10 +475,11 @@ const useKVStore = create<State & Actions>((set, get) => ({
     get().notify({ to: 'admin', title: 'New vendor application', body: `${a.name} — ${a.craft}`, href: '/admin/vendors' })
     return id
   },
-  decideApplication: (id, decision) => {
+  decideApplication: (id, decision, terms = '') => {
     const app = get().applications.find((a) => a.id === id)
-    if (!app) return
-    set((s) => ({ applications: s.applications.map((a) => (a.id === id ? { ...a, status: decision } : a)) }))
+    if (!app || app.status !== 'pending') return
+    const cleanTerms = terms.trim().slice(0, 500)
+    set((s) => ({ applications: s.applications.map((a) => (a.id === id ? { ...a, status: decision, adminTerms: cleanTerms || undefined } : a)) }))
     if (decision === 'approved' && !get().vendors.some((v) => v.id === id)) {
       set((s) => ({
         vendors: [
@@ -482,7 +488,7 @@ const useKVStore = create<State & Actions>((set, get) => ({
         ],
       }))
     }
-    get().notify({ to: 'vendor', title: `Application ${decision}`, body: `${app.name} was ${decision} by Kaarivana.`, href: '/vendor/status' })
+    get().notify({ to: 'vendor', title: `Application ${decision}`, body: `${app.name} was ${decision} by Kaarivana.${cleanTerms ? ` Terms: ${cleanTerms}` : ''}`, href: '/vendor/status' })
   },
   vendorLogin: (vendorId) => set({ currentVendorId: vendorId }),
   vendorLogout: () => set({ currentVendorId: null }),
@@ -496,24 +502,53 @@ const useKVStore = create<State & Actions>((set, get) => ({
     get().notify({ to: 'admin', title: 'Product awaiting approval', body: p.name, href: '/admin/products' })
   },
   updateStock: (productId, stock) => set((s) => ({ products: s.products.map((x) => (x.id === productId ? { ...x, stock: Math.max(0, stock) } : x)) })),
-  decideProduct: (productId, decision) => {
-    set((s) => ({ products: s.products.map((x) => (x.id === productId ? { ...x, status: decision } : x)) }))
-    const pr = get().products.find((x) => x.id === productId)
-    get().notify({ to: 'vendor', title: `Product ${decision}`, body: `${pr?.name} ${decision === 'approved' ? 'is now live on Kaarivana.' : 'was not approved.'}`, href: '/vendor/products' })
+  decideProduct: (productId, decision, customerPrice, compareAtPrice) => {
+    const product = get().products.find((x) => x.id === productId)
+    if (!product || product.status !== 'pending') return false
+    if (decision === 'approved' && (!Number.isSafeInteger(customerPrice) || !customerPrice || customerPrice > 5000000 || (compareAtPrice !== undefined && (!Number.isSafeInteger(compareAtPrice) || compareAtPrice <= customerPrice)))) return false
+    set((s) => ({ products: s.products.map((x) => x.id === productId ? { ...x, status: decision, ...(decision === 'approved' ? { customerPrice, compareAtPrice } : {}) } : x) }))
+    get().notify({ to: 'vendor', title: `Product ${decision}`, body: `${product.name} ${decision === 'approved' ? `is approved at a customer selling price of ₹${customerPrice}.` : 'was not approved.'}`, href: '/vendor/products' })
+    return true
   },
   requestPriceRevision: (productId, newPrice, note) => {
-    const pr = get().products.find((x) => x.id === productId)!
-    set((s) => ({ priceRevisions: [{ id: uid('PR'), productId, oldPrice: pr.price, newPrice, status: 'pending', note }, ...s.priceRevisions] }))
+    const pr = get().products.find((x) => x.id === productId)
+    const active = get().priceRevisions.some((r) => r.productId === productId && ['pending', 'admin-countered', 'artist-countered'].includes(r.status))
+    if (!pr || pr.status !== 'approved' || active || !Number.isSafeInteger(newPrice) || newPrice <= 0 || newPrice > 5000000 || newPrice === pr.price) return
+    const cleanNote = note.trim().slice(0, 500)
+    set((s) => ({ priceRevisions: [{ id: uid('PR'), productId, oldPrice: pr.price, newPrice, status: 'pending', note: cleanNote }, ...s.priceRevisions] }))
     get().notify({ to: 'admin', title: 'Price revision requested', body: `${pr.name}: ₹${pr.price} → ₹${newPrice}`, href: '/admin/pricing' })
   },
   decidePriceRevision: (id, decision) => {
     const rev = get().priceRevisions.find((r) => r.id === id)
-    if (!rev) return
+    if (!rev || !['pending', 'artist-countered'].includes(rev.status)) return
+    const acceptedPrice = rev.status === 'artist-countered' ? rev.artistCounterPrice : rev.newPrice
     set((s) => ({
       priceRevisions: s.priceRevisions.map((r) => (r.id === id ? { ...r, status: decision } : r)),
-      products: decision === 'approved' ? s.products.map((x) => (x.id === rev.productId ? { ...x, price: rev.newPrice } : x)) : s.products,
+      products: decision === 'approved' && acceptedPrice ? s.products.map((x) => (x.id === rev.productId ? { ...x, price: acceptedPrice } : x)) : s.products,
     }))
-    get().notify({ to: 'vendor', title: `Price revision ${decision}`, body: `₹${rev.oldPrice} → ₹${rev.newPrice}`, href: '/vendor/products' })
+    get().notify({ to: 'vendor', title: `Price revision ${decision}`, body: `Your requested artist price was ${decision}.`, href: '/vendor/products' })
+  },
+  counterPriceRevision: (id, price, terms) => {
+    const rev = get().priceRevisions.find((r) => r.id === id)
+    if (!rev || !['pending', 'artist-countered'].includes(rev.status) || !Number.isSafeInteger(price) || price < 1 || price > 5000000) return
+    const cleanTerms = terms.trim().slice(0, 500)
+    set((s) => ({ priceRevisions: s.priceRevisions.map((r) => r.id === id ? { ...r, status: 'admin-countered', adminCounterPrice: price, artistCounterPrice: undefined, adminTerms: cleanTerms || undefined } : r) }))
+    get().notify({ to: 'vendor', title: 'Kaarivana proposed a revised price', body: `Admin proposal: ₹${price}${cleanTerms ? ` · ${cleanTerms}` : ''}`, href: '/vendor/products' })
+  },
+  respondPriceRevision: (id, decision, counterPrice) => {
+    const rev = get().priceRevisions.find((r) => r.id === id)
+    if (!rev || rev.status !== 'admin-countered') return
+    if (decision === 'countered' && (!Number.isSafeInteger(counterPrice) || !counterPrice || counterPrice > 5000000)) return
+    if (decision === 'accepted') {
+      set((s) => ({ priceRevisions: s.priceRevisions.map((r) => r.id === id ? { ...r, status: 'approved' } : r), products: s.products.map((p) => p.id === rev.productId ? { ...p, price: rev.adminCounterPrice! } : p) }))
+      get().notify({ to: 'admin', title: 'Artist accepted Kaarivana’s price', body: `Final artist purchase price: ₹${rev.adminCounterPrice}`, href: '/admin/pricing' })
+    } else if (decision === 'countered') {
+      set((s) => ({ priceRevisions: s.priceRevisions.map((r) => r.id === id ? { ...r, status: 'artist-countered', artistCounterPrice: counterPrice } : r) }))
+      get().notify({ to: 'admin', title: 'Artist countered a price proposal', body: `Counter price: ₹${counterPrice}`, href: '/admin/pricing' })
+    } else {
+      set((s) => ({ priceRevisions: s.priceRevisions.map((r) => r.id === id ? { ...r, status: 'rejected' } : r) }))
+      get().notify({ to: 'admin', title: 'Artist declined Kaarivana’s price', body: 'Price negotiation was declined.', href: '/admin/pricing' })
+    }
   },
   requestCancellation: (orderId, reason) => {
     const s = get()

@@ -5,7 +5,7 @@ import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { Bell, ChevronDown, Heart, Menu, ShoppingBag, User } from 'lucide-react'
-import { categories } from '@/lib/data'
+import { categories, getCustomerPrice } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { btn, inr } from '@/lib/ui'
 import { Logo } from './logo'
@@ -26,7 +26,7 @@ export function SiteHeader() {
 
   const count = cart.reduce((a, c) => a + c.qty, 0)
   const lines = cart.map((c) => ({ ...c, product: products.find((p) => p.id === c.productId)! })).filter((l) => l.product)
-  const subtotal = lines.reduce((a, l) => a + l.product.price * l.qty, 0)
+  const subtotal = lines.reduce((a, l) => a + getCustomerPrice(l.product) * l.qty, 0)
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -164,7 +164,7 @@ export function SiteHeader() {
                   <div className="flex flex-1 flex-col gap-1">
                     <p className="text-sm font-medium">{l.product.name}</p>
                     {l.customization && <p className="text-xs text-muted-foreground">Custom: {l.customization}</p>}
-                    <p className="font-serif text-sm font-semibold">{inr(l.product.price * l.qty)}</p>
+                    <p className="font-serif text-sm font-semibold">{inr(getCustomerPrice(l.product) * l.qty)}</p>
                     <div className="mt-1 flex items-center gap-2">
                       <button onClick={() => setQty(l.productId, l.qty - 1)} className="size-7 rounded-full border border-input text-sm hover:border-primary" aria-label="Decrease quantity">−</button>
                       <span className="w-6 text-center text-sm tabular-nums" aria-live="polite">{l.qty}</span>

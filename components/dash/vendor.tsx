@@ -125,6 +125,7 @@ function VendorStatus({ appId }: { appId?: string }) {
         <h1 className="font-serif text-3xl font-semibold tracking-tight">{app.status === 'pending' ? 'Application submitted — pending approval' : app.status === 'approved' ? 'You’re approved!' : 'Application not approved'}</h1>
         <p className="text-sm text-muted-foreground">{app.name} · {app.id} · submitted {app.submittedAt}</p>
         <p className="text-sm leading-relaxed text-muted-foreground">{app.status === 'pending' ? 'Our team reviews applications for craft authenticity and quality. You’ll be notified once a decision is made.' : app.status === 'approved' ? 'You can now log in, list products and receive custom requests.' : 'You may reapply after 60 days with updated portfolio details. (Placeholder policy)'}</p>
+        {app.adminTerms && <p className="w-full rounded-xl border border-border bg-muted/40 p-4 text-left text-sm"><span className="font-semibold">Message from Kaarivana:</span> {app.adminTerms}</p>}
         {app.status === 'approved' && <button onClick={() => { login(app.id); router.push('/vendor/dashboard') }} className={btn('primary')}>Log in to dashboard</button>}
         {app.status === 'pending' && (
           <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-gold/50 bg-gold/5 p-4">
@@ -183,11 +184,12 @@ function ProductForm({ initial, vendorId, onClose }: { initial?: Product; vendor
     customizable: initial?.customizable ?? false,
     customOptions: initial?.customOptions.join(', ') ?? '',
     image: initial?.image ?? '',
+    video: initial?.video ?? '',
   })
   const [uploading, setUploading] = useState(false)
   const [err, setErr] = useState('')
   const submit = () => {
-    if (f.name.length < 3 || !Number(f.price) || f.description.length < 10) return setErr('Name, price and a description (10+ chars) are required')
+    if (f.name.trim().length < 3 || !Number.isSafeInteger(Number(f.price)) || Number(f.price) <= 0 || Number(f.price) > 5000000 || f.description.trim().length < 10) return setErr('Enter a product name, artist price from ₹1 to ₹50,00,000, and a description (10+ characters).')
     if (!f.image) return setErr('Upload at least one product image')
     save({
       id: initial?.id,
@@ -196,6 +198,7 @@ function ProductForm({ initial, vendorId, onClose }: { initial?: Product; vendor
       vendorId,
       categoryId: f.categoryId,
       image: f.image,
+      video: f.video || undefined,
       stock: Number(f.stock) || 0,
       customizable: f.customizable,
       customOptions: f.customizable ? f.customOptions.split(',').map((x) => x.trim()).filter(Boolean) : [],
@@ -232,9 +235,28 @@ function ProductForm({ initial, vendorId, onClose }: { initial?: Product; vendor
                   <span className="text-xs text-muted-foreground">JPG or PNG · clear, well-lit photos work best</span>
                 </span>
               )}
-              <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Upload product photo" className="sr-only" onChange={(e) => { const file = e.target.files?.[0]; if (!file) return; setUploading(true); const r = new FileReader(); r.onload = () => setTimeout(() => { setF((x) => ({ ...x, image: r.result as string })); setUploading(false) }, 600); r.readAsDataURL(file) }} />
+              <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Upload product photo" className="sr-only" onChange={(e) => { const file = e.target.files?.[0]; if (!file) return; if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) { setErr('Choose a JPG, PNG or WebP image no larger than 10 MB.'); e.target.value = ''; return }; setUploading(true); const r = new FileReader(); r.onload = () => { setF((x) => ({ ...x, image: r.result as string })); setUploading(false); setErr('') }; r.onerror = () => { setErr('Could not read this image. Try another file.'); setUploading(false) }; r.readAsDataURL(file) }} />
             </label>
             <p className="text-xs leading-relaxed text-muted-foreground">Use an image that you own and that shows the item clearly. You can replace it any time before submitting.</p>
+            <div className="flex flex-col gap-2 rounded-xl border border-border p-4">
+              <label htmlFor="pf-video" className="text-sm font-medium">Product video <span className="font-normal text-muted-foreground">(optional)</span></label>
+              <p className="text-xs text-muted-foreground">MP4 or WebM, up to 15 MB. Video is available in this prototype session only.</p>
+              <input id="pf-video" type="file" accept="video/mp4,video/webm" disabled={uploading} onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (!file) return
+                if (!['video/mp4', 'video/webm'].includes(file.type) || file.size > 15 * 1024 * 1024) {
+                  setErr('Choose an MP4 or WebM video no larger than 15 MB.')
+                  event.target.value = ''
+                  return
+                }
+                setUploading(true)
+                const reader = new FileReader()
+                reader.onload = () => { setF((current) => ({ ...current, video: String(reader.result) })); setUploading(false); setErr('') }
+                reader.onerror = () => { setErr('Could not read this video. Try another file.'); setUploading(false) }
+                reader.readAsDataURL(file)
+              }} className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-2 file:font-medium file:text-primary" />
+              {f.video && <div className="flex flex-col gap-2"><video src={f.video} controls preload="metadata" aria-label={`Video preview for ${f.name || 'product'}`} className="max-h-48 w-full rounded-lg bg-muted" /><button type="button" onClick={() => setF((current) => ({ ...current, video: '' }))} className={btn('ghost', 'sm', 'w-fit')}>Remove video</button></div>}
+            </div>
           </div>
           <div className="flex flex-col gap-5">
             <section className="flex flex-col gap-4" aria-labelledby="product-details-heading">
@@ -244,7 +266,7 @@ function ProductForm({ initial, vendorId, onClose }: { initial?: Product; vendor
               </div>
               <Field label="Product name" htmlFor="pf-n" hint="Use the name customers would search for."><input id="pf-n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={inputCls} placeholder="e.g. Hand-thrown blue pottery vase" /></Field>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Price (₹)" htmlFor="pf-p" hint={initial ? 'Price changes need a revision request.' : 'Your listed selling price.'}><input id="pf-p" inputMode="numeric" disabled={!!initial} value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/\D/g, '') })} className={cn(inputCls, 'disabled:opacity-60')} placeholder="0" /></Field>
+                <Field label="Artist purchase price (₹)" htmlFor="pf-p" hint={initial ? 'Price changes need a revision request.' : 'The amount Kaarivana pays you if this listing is approved.'}><input id="pf-p" inputMode="numeric" disabled={!!initial} value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/\D/g, '') })} className={cn(inputCls, 'disabled:opacity-60')} placeholder="0" /></Field>
                 <Field label="Available stock" htmlFor="pf-s" hint="Number of pieces ready to sell."><input id="pf-s" inputMode="numeric" value={f.stock} onChange={(e) => setF({ ...f, stock: e.target.value.replace(/\D/g, '') })} className={inputCls} placeholder="5" /></Field>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -276,21 +298,34 @@ function ProductForm({ initial, vendorId, onClose }: { initial?: Product; vendor
 function VendorProducts({ vendorId }: { vendorId: string }) {
   const products = useKV((s) => s.products.filter((p) => p.vendorId === vendorId))
   const revisions = useKV((s) => s.priceRevisions)
-  const { updateStock, requestPriceRevision, toast } = useKV.getState()
+  const { updateStock, requestPriceRevision, respondPriceRevision, toast } = useKV.getState()
   const [editing, setEditing] = useState<Product | 'new' | null>(null)
   const [rev, setRev] = useState<Product | null>(null)
   const [newPrice, setNewPrice] = useState('')
+  const [counterPrice, setCounterPrice] = useState<Record<string, string>>({})
   const [note, setNote] = useState('')
   return (
     <>
-      <PageTitle title="Products" body="New products and price changes require admin approval before going live." action={<button onClick={() => setEditing('new')} className={btn('primary')}><Plus /> Add product</button>} />
+      <PageTitle title="Products" body="Enter your artist purchase price. Kaarivana sets the final customer selling price when approving a listing." action={<button onClick={() => setEditing('new')} className={btn('primary')}><Plus /> Add product</button>} />
       <Table head={['Product', 'Price', 'Stock', 'Customisation', 'Status', '']} empty={!products.length}>
         {products.map((p) => {
-          const pr = revisions.find((r) => r.productId === p.id && r.status === 'pending')
+          const pr = revisions.find((r) => r.productId === p.id && ['pending', 'admin-countered', 'artist-countered'].includes(r.status))
           return (
             <tr key={p.id} className="align-middle">
               <td className="px-4 py-3"><div className="flex items-center gap-3"><Image src={p.image} alt="" width={40} height={40} className="size-10 rounded-lg object-cover" unoptimized={p.image.startsWith('data:')} /><span className="font-medium">{p.name}</span></div></td>
-              <td className="px-4 py-3 tabular-nums">{inr(p.price)}{pr && <span className="block text-xs text-gold">→ {inr(pr.newPrice)} pending</span>}</td>
+              <td className="px-4 py-3 tabular-nums">
+                {inr(p.price)}
+                {pr?.status === 'pending' && <span className="block text-xs text-gold">Requested: {inr(pr.newPrice)} · awaiting admin</span>}
+                {pr?.status === 'artist-countered' && <span className="block text-xs text-gold">Your counter: {inr(pr.artistCounterPrice ?? 0)} · awaiting admin</span>}
+                {pr?.status === 'admin-countered' && <div className="mt-2 flex min-w-52 flex-col gap-2 rounded-lg bg-muted/50 p-2 text-left">
+                  <span className="text-xs">Kaarivana proposes {inr(pr.adminCounterPrice ?? 0)}{pr.adminTerms ? ` · ${pr.adminTerms}` : ''}</span>
+                  <button onClick={() => { respondPriceRevision(pr.id, 'accepted'); toast({ title: 'Kaarivana price accepted', body: 'This is now the agreed artist purchase price.', tone: 'success' }) }} className={btn('success', 'sm')}>Accept proposal</button>
+                  <label className="sr-only" htmlFor={`artist-counter-${pr.id}`}>Your counter price for {p.name}</label>
+                  <input id={`artist-counter-${pr.id}`} inputMode="numeric" value={counterPrice[pr.id] ?? ''} onChange={(event) => setCounterPrice((current) => ({ ...current, [pr.id]: event.target.value.replace(/\\D/g, '') }))} className="h-9 rounded-lg border border-input bg-background px-2 text-sm" placeholder="Your counter price" />
+                  <button onClick={() => { const value = Number(counterPrice[pr.id]); if (!Number.isSafeInteger(value) || value < 1) return toast({ title: 'Enter a valid counter price', tone: 'error' }); respondPriceRevision(pr.id, 'countered', value); toast({ title: 'Counter sent to Kaarivana', tone: 'info' }) }} className={btn('outline', 'sm')}>Send counter</button>
+                  <button onClick={() => { respondPriceRevision(pr.id, 'rejected'); toast({ title: 'Price proposal declined', tone: 'info' }) }} className={btn('ghost', 'sm')}>Decline proposal</button>
+                </div>}
+              </td>
               <td className="px-4 py-3">
                 <div className="flex items-center gap-1">
                   <button onClick={() => updateStock(p.id, p.stock - 1)} className="size-7 rounded-md border border-input" aria-label={`Decrease stock of ${p.name}`}>−</button>
@@ -314,7 +349,7 @@ function VendorProducts({ vendorId }: { vendorId: string }) {
       <Modal open={!!rev} onClose={() => setRev(null)} title="Request price revision" footer={<><button onClick={() => setRev(null)} className={btn('ghost')}>Cancel</button><button onClick={() => { const n = Number(newPrice); if (!n || n === rev!.price) return toast({ title: 'Enter a different price', tone: 'error' }); requestPriceRevision(rev!.id, n, note || 'Cost update'); setRev(null); toast({ title: 'Price revision sent to admin', tone: 'info' }) }} className={btn('primary')}>Submit</button></>}>
         {rev && (
           <div className="flex flex-col gap-4">
-            <p className="text-sm">Current price for <strong>{rev.name}</strong>: {inr(rev.price)}. The current price stays live until admin approves.</p>
+            <p className="text-sm">Your artist purchase price for <strong>{rev.name}</strong> is {inr(rev.price)}. The customer price set by Kaarivana is managed separately.</p>
             <Field label="New price (₹)" htmlFor="np"><input id="np" inputMode="numeric" value={newPrice} onChange={(e) => setNewPrice(e.target.value.replace(/\D/g, ''))} className={inputCls} /></Field>
             <Field label="Reason" htmlFor="nn"><input id="nn" value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} placeholder="e.g. Raw material cost increase" /></Field>
           </div>

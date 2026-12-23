@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { BadgeCheck, Heart, Minus, Plus, ShieldCheck, Sparkles, Truck } from 'lucide-react'
-import { getCategory } from '@/lib/data'
+import { getCategory, getCustomerPrice } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { btn, inputCls, inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
@@ -46,12 +46,13 @@ export function ProductDetail({ id }: { id: string }) {
       <div className="grid gap-10 lg:grid-cols-2 lg:gap-16">
         <div className="flex flex-col gap-3">
           <div className="relative aspect-[4/5] overflow-hidden rounded-[2rem] bg-muted">
-            <Image src={product.image} alt={product.name} fill priority sizes="(min-width:1024px) 50vw, 100vw" className="object-cover" />
+            <Image src={product.image} alt={product.name} fill priority sizes="(min-width:1024px) 50vw, 100vw" className="object-cover" unoptimized={product.image.startsWith('data:')} />
           </div>
+          {product.video && <video src={product.video} controls preload="metadata" aria-label={`Product video: ${product.name}`} className="max-h-[32rem] w-full rounded-2xl bg-muted" />}
           <div className="grid grid-cols-4 gap-3">
             {[product.image, vendor?.image ?? product.image, product.image, product.image].map((src, i) => (
               <div key={i} className={cn('relative aspect-square overflow-hidden rounded-xl bg-muted', i === 0 && 'ring-2 ring-primary')}>
-                <Image src={src} alt="" fill sizes="120px" className="object-cover" />
+                <Image src={src} alt="" fill sizes="120px" className="object-cover" unoptimized={src.startsWith('data:')} />
               </div>
             ))}
           </div>
@@ -67,7 +68,7 @@ export function ProductDetail({ id }: { id: string }) {
               <Rating value={product.rating} count={product.reviews} size="md" />
               {out ? <Badge tone="danger">Sold out</Badge> : product.stock <= 3 ? <Badge tone="warning">Only {product.stock} left</Badge> : <Badge tone="success">In stock</Badge>}
             </div>
-            <p className="font-serif text-3xl font-semibold">{inr(product.price)}</p>
+            <p className="flex items-baseline gap-3 font-serif text-3xl font-semibold">{product.compareAtPrice && product.compareAtPrice > getCustomerPrice(product) && <span className="text-lg font-normal text-muted-foreground line-through">{inr(product.compareAtPrice)}</span>}{inr(getCustomerPrice(product))}</p>
             <p className="text-xs text-muted-foreground">Inclusive of all taxes. Price set by Kaarivana with the artist.</p>
           </div>
           <p className="leading-relaxed text-muted-foreground">{product.description}</p>

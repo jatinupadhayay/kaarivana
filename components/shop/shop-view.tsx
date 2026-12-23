@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { SlidersHorizontal, X } from 'lucide-react'
-import { categories } from '@/lib/data'
+import { categories, getCustomerPrice } from '@/lib/data'
 import { getProductSearchScore } from '@/lib/product-search'
 import { useKV } from '@/lib/store'
 import { btn, inputCls } from '@/lib/ui'
@@ -40,14 +40,14 @@ export function ShopView() {
         p.status === 'approved' &&
         (!category || p.categoryId === category) &&
         (!vendor || p.vendorId === vendor) &&
-        p.price <= maxPrice &&
+        getCustomerPrice(p) <= maxPrice &&
         (!onlyCustom || p.customizable) &&
         (!inStock || p.stock > 0) &&
         (!q || getProductSearchScore(p, q) !== null),
     )
     if (q && sort === 'featured') list.sort((a, b) => (getProductSearchScore(a, q) ?? Infinity) - (getProductSearchScore(b, q) ?? Infinity))
-    if (sort === 'price-asc') list.sort((a, b) => a.price - b.price)
-    if (sort === 'price-desc') list.sort((a, b) => b.price - a.price)
+    if (sort === 'price-asc') list.sort((a, b) => getCustomerPrice(a) - getCustomerPrice(b))
+    if (sort === 'price-desc') list.sort((a, b) => getCustomerPrice(b) - getCustomerPrice(a))
     if (sort === 'rating') list.sort((a, b) => b.rating - a.rating)
     return list
   }, [allProducts, q, category, vendor, maxPrice, onlyCustom, inStock, sort])

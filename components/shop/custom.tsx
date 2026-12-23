@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { AlertTriangle, BadgeCheck, CheckCircle2, Lock, MessageSquarePlus, Upload, X } from 'lucide-react'
-import { categories, CUSTOM_STAGES, getCategory } from '@/lib/data'
+import { categories, CUSTOM_OTHER_CATEGORY, CUSTOM_STAGES, getCategory } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { btn, inputCls, inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
@@ -16,6 +16,7 @@ export function CustomRequestForm() {
   const vendors = useKV((s) => s.vendors)
   const [step, setStep] = useState(1)
   const [categoryId, setCategoryId] = useState('')
+  const [categoryDetails, setCategoryDetails] = useState('')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [refs, setRefs] = useState<string[]>([])
@@ -40,6 +41,7 @@ export function CustomRequestForm() {
     const e: Record<string, string> = {}
     if (s === 1 && !categoryId) e.category = 'Choose a craft category'
     if (s === 2) {
+      if (categoryId === CUSTOM_OTHER_CATEGORY.id && categoryDetails.trim().length < 3) e.categoryDetails = 'Describe the craft or item you have in mind'
       if (title.trim().length < 5) e.title = 'Give your request a short title (5+ characters)'
       if (description.trim().length < 30) e.description = 'Describe size, colours and details (30+ characters)'
     }
@@ -58,7 +60,7 @@ export function CustomRequestForm() {
     if (!validate(3)) return
     setSubmitting(true)
     setTimeout(() => {
-      const id = createRequest({ categoryId, title, description, refs: refs.length ? refs : ['/images/custom.png'], offeredPrice: Number(price), deadline })
+      const id = createRequest({ categoryId, categoryDetails: categoryId === CUSTOM_OTHER_CATEGORY.id ? categoryDetails.trim() : undefined, title, description, refs: refs.length ? refs : ['/images/custom.png'], offeredPrice: Number(price), deadline })
       router.push(`/custom/${id}?new=1`)
     }, 900)
   }
@@ -84,7 +86,7 @@ export function CustomRequestForm() {
           <fieldset className="flex flex-col gap-4">
             <legend className="mb-4 font-serif text-xl font-semibold">Which craft?</legend>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {categories.map((c) => (
+              {[...categories, CUSTOM_OTHER_CATEGORY].map((c) => (
                 <button key={c.id} type="button" onClick={() => setCategoryId(c.id)} aria-pressed={categoryId === c.id} className={cn('flex flex-col items-start gap-1 rounded-xl border p-4 text-left transition', categoryId === c.id ? 'border-primary bg-primary/5' : 'border-border hover:border-input')}>
                   <span className="text-sm font-medium">{c.name}</span>
                   <span className="text-xs text-muted-foreground">{c.blurb}</span>
@@ -97,6 +99,7 @@ export function CustomRequestForm() {
         )}
         {step === 2 && (
           <div className="flex flex-col gap-5">
+            {categoryId === CUSTOM_OTHER_CATEGORY.id && <Field label="What kind of craft or item?" htmlFor="other-category" error={errors.categoryDetails}><input id="other-category" value={categoryDetails} onChange={(e) => setCategoryDetails(e.target.value)} maxLength={100} aria-invalid={!!errors.categoryDetails} className={inputCls} placeholder="e.g. handmade leather accessories" /></Field>}
             <Field label="Title" htmlFor="t" error={errors.title}><input id="t" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} aria-invalid={!!errors.title} className={inputCls} placeholder="e.g. Madhubani panel with our names" /></Field>
             <Field label="Description & requirements" htmlFor="d" hint={`${description.length}/600`} error={errors.description}>
               <textarea id="d" rows={5} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={600} aria-invalid={!!errors.description} className={inputCls} placeholder="Size, colours, materials, motifs, any text to include…" />
@@ -138,6 +141,7 @@ export function CustomRequestForm() {
         {step === 4 && (
           <dl className="grid gap-4 text-sm sm:grid-cols-2">
             <div><dt className="text-muted-foreground">Category</dt><dd className="font-medium">{getCategory(categoryId)?.name}</dd></div>
+            {categoryDetails && <div><dt className="text-muted-foreground">Craft details</dt><dd className="font-medium">{categoryDetails}</dd></div>}
             <div><dt className="text-muted-foreground">Offered price</dt><dd className="font-serif text-xl font-semibold">{inr(Number(price))}</dd></div>
             <div className="sm:col-span-2"><dt className="text-muted-foreground">Title</dt><dd className="font-medium">{title}</dd></div>
             <div className="sm:col-span-2"><dt className="text-muted-foreground">Description</dt><dd className="leading-relaxed">{description}</dd></div>
@@ -194,7 +198,7 @@ export function CustomRequestDetail({ id, isNew }: { id: string; isNew?: boolean
           <CheckCircle2 className="mt-0.5 size-6 shrink-0 text-secondary" />
           <div>
             <p className="font-medium">Request submitted</p>
-            <p className="text-sm text-muted-foreground">Sent to {matching.length} matching artist(s) in {getCategory(req.categoryId)?.name}. We’ll notify you as soon as one accepts.</p>
+            <p className="text-sm text-muted-foreground">{req.categoryId === CUSTOM_OTHER_CATEGORY.id ? 'The Kaarivana team will review your request and match it with an artist.' : `Sent to ${matching.length} matching artist(s) in ${getCategory(req.categoryId)?.name}. We’ll notify you as soon as one accepts.`}</p>
           </div>
         </div>
       )}
@@ -295,6 +299,7 @@ export function CustomRequestDetail({ id, isNew }: { id: string; isNew?: boolean
         <aside className="flex flex-col gap-6">
           <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-6">
             <h2 className="font-serif text-lg font-semibold">Your brief</h2>
+            {req.categoryDetails && <p className="text-sm"><span className="font-medium">Craft details: </span>{req.categoryDetails}</p>}
             <p className="text-sm leading-relaxed text-muted-foreground">{req.description}</p>
             <div className="flex flex-wrap gap-2">
               {req.refs.map((r, i) => (

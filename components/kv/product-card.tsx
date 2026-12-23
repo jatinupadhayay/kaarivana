@@ -3,7 +3,7 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { Heart, Sparkles } from 'lucide-react'
-import type { Product } from '@/lib/data'
+import { getCustomerPrice, type Product } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
@@ -22,6 +22,7 @@ export function ProductCard({ product, className }: { product: Product; classNam
           fill
           sizes="(min-width: 1024px) 25vw, 50vw"
           className="object-cover transition-transform duration-700 ease-out group-hover:scale-[1.06]"
+          unoptimized={product.image.startsWith('data:')}
         />
         <div className="absolute left-3 top-3 flex flex-col gap-1.5">
           {product.customizable && (
@@ -49,7 +50,7 @@ export function ProductCard({ product, className }: { product: Product; classNam
           </Link>
         </h3>
         <div className="flex items-center justify-between">
-          <p className="font-serif text-base font-semibold">{inr(product.price)}</p>
+          <p className="flex items-center gap-2 font-serif text-base font-semibold">{product.compareAtPrice && product.compareAtPrice > getCustomerPrice(product) && <span className="text-xs font-normal text-muted-foreground line-through">{inr(product.compareAtPrice)}</span>}{inr(getCustomerPrice(product))}</p>
           <Rating value={product.rating} count={product.reviews} />
         </div>
       </div>

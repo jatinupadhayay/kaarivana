@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { Banknote, CreditCard, Minus, Plus, ShieldCheck, Trash2, Truck } from 'lucide-react'
-import { READY_STAGES } from '@/lib/data'
+import { getCustomerPrice, READY_STAGES } from '@/lib/data'
 import { useKV } from '@/lib/store'
 import { btn, inputCls, inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
@@ -15,7 +15,7 @@ function useCartLines() {
   const cart = useKV((s) => s.cart)
   const products = useKV((s) => s.products)
   const lines = cart.map((c) => ({ ...c, product: products.find((p) => p.id === c.productId)! })).filter((l) => l.product)
-  const subtotal = lines.reduce((a, l) => a + l.product.price * l.qty, 0)
+  const subtotal = lines.reduce((a, l) => a + getCustomerPrice(l.product) * l.qty, 0)
   return { lines, subtotal }
 }
 
@@ -50,7 +50,7 @@ export function CartView() {
               <div className="flex flex-1 flex-col gap-1">
                 <Link href={`/product/${l.productId}`} className="font-medium hover:text-primary">{l.product.name}</Link>
                 {l.customization && <p className="text-xs text-muted-foreground">Customisation: {l.customization}</p>}
-                <p className="text-sm text-muted-foreground">{inr(l.product.price)} each</p>
+                <p className="text-sm text-muted-foreground">{inr(getCustomerPrice(l.product))} each</p>
                 <div className="mt-auto flex items-center gap-3">
                   <div className="flex items-center rounded-full border border-input">
                     <button onClick={() => setQty(l.productId, l.qty - 1)} className="flex size-8 items-center justify-center" aria-label="Decrease quantity"><Minus className="size-3.5" /></button>
@@ -60,7 +60,7 @@ export function CartView() {
                   <button onClick={() => removeFromCart(l.productId)} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive"><Trash2 className="size-3.5" /> Remove</button>
                 </div>
               </div>
-              <p className="font-semibold tabular-nums">{inr(l.product.price * l.qty)}</p>
+              <p className="font-semibold tabular-nums">{inr(getCustomerPrice(l.product) * l.qty)}</p>
             </li>
           ))}
         </ul>
@@ -151,7 +151,7 @@ export function CheckoutView() {
               <li key={l.productId} className="flex items-center gap-3 text-sm">
                 <div className="relative size-12 shrink-0 overflow-hidden rounded-lg bg-muted"><Image src={l.product.image} alt="" fill sizes="48px" className="object-cover" /></div>
                 <span className="flex-1 line-clamp-1">{l.product.name} × {l.qty}</span>
-                <span className="tabular-nums">{inr(l.product.price * l.qty)}</span>
+                <span className="tabular-nums">{inr(getCustomerPrice(l.product) * l.qty)}</span>
               </li>
             ))}
           </ul>

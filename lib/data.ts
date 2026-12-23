@@ -16,6 +16,9 @@ export type Product = {
   id: string
   name: string
   price: number
+  customerPrice?: number
+  compareAtPrice?: number
+  video?: string
   vendorId: string
   categoryId: string
   image: string
@@ -92,7 +95,7 @@ export const vendors: Vendor[] = [
   },
 ]
 
-const p = (x: Omit<Product, 'status'> & { status?: ProductStatus }): Product => ({ status: 'approved', ...x })
+const p = (x: Omit<Product, 'status'> & { status?: ProductStatus }): Product => ({ ...x, status: 'approved', customerPrice: x.customerPrice ?? x.price })
 
 export const seedProducts: Product[] = [
   p({ id: 'p1', name: 'Ajrakh Indigo Cotton Saree', price: 6450, vendorId: 'v1', categoryId: 'textiles', image: '/images/textiles.png', rating: 4.9, reviews: 84, stock: 6, customizable: true, customOptions: ['Blouse piece colour', 'Fall & pico finishing', 'Gift wrapping'], description: 'Hand block printed over 14 days using natural indigo and alizarin. Each saree carries slight irregularities that mark it as truly handmade.', tags: ['ajrakh', 'saree', 'natural-dye'], material: 'Mul cotton' }),
@@ -130,5 +133,7 @@ export const REJECTION_REASONS = [
   'Other',
 ]
 
+export const CUSTOM_OTHER_CATEGORY = { id: 'other', name: 'Other', image: '/images/custom.png', blurb: 'Tell us what kind of craft you have in mind' }
 export const getVendor = (id: string) => vendors.find((v) => v.id === id)
-export const getCategory = (id: string) => categories.find((c) => c.id === id)
+export const getCategory = (id: string) => id === CUSTOM_OTHER_CATEGORY.id ? CUSTOM_OTHER_CATEGORY : categories.find((c) => c.id === id)
+export const getCustomerPrice = (product: Product) => product.customerPrice ?? product.price

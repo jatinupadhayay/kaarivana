@@ -5,8 +5,7 @@ import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Search } from 'lucide-react'
-import type { Product } from '@/lib/data'
-import { getCategory } from '@/lib/data'
+import { getCategory, getCustomerPrice, type Product } from '@/lib/data'
 import { getProductSearchSuggestions } from '@/lib/product-search'
 import { inr } from '@/lib/ui'
 
@@ -135,7 +134,7 @@ export function ProductSearch({
                     <span className="line-clamp-2 text-sm font-medium text-foreground">{product.name}</span>
                     <span className="truncate text-xs text-muted-foreground">{getCategory(product.categoryId)?.name ?? product.material}</span>
                   </span>
-                  <span className="shrink-0 text-sm font-medium tabular-nums text-foreground">{inr(product.price)}</span>
+                  <span className="shrink-0 text-sm font-medium tabular-nums text-foreground">{inr(getCustomerPrice(product))}</span>
                 </Link>
               </li>
             ))}
