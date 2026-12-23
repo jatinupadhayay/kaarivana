@@ -4,8 +4,9 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { Banknote, CreditCard, Minus, Plus, ShieldCheck, Trash2, Truck } from 'lucide-react'
+import { Banknote, Check, CreditCard, Minus, Plus, ShieldCheck, Tag, Trash2, Truck, X } from 'lucide-react'
 import { getCustomerPrice, READY_STAGES } from '@/lib/data'
+import { evaluateCoupon } from '@/lib/coupons'
 import { useKV } from '@/lib/store'
 import { btn, inputCls, inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
@@ -19,14 +20,15 @@ function useCartLines() {
   return { lines, subtotal }
 }
 
-function Summary({ subtotal, children }: { subtotal: number; children?: React.ReactNode }) {
+function Summary({ subtotal, discount = 0, children }: { subtotal: number; discount?: number; children?: React.ReactNode }) {
   return (
     <aside className="flex h-fit flex-col gap-4 rounded-2xl border border-border bg-card p-6 lg:sticky lg:top-28">
       <h2 className="font-serif text-xl font-semibold">Order summary</h2>
       <dl className="flex flex-col gap-2 text-sm">
         <div className="flex justify-between"><dt className="text-muted-foreground">Subtotal</dt><dd className="tabular-nums">{inr(subtotal)}</dd></div>
+        {discount > 0 && <div className="flex justify-between text-secondary"><dt>Coupon discount</dt><dd className="tabular-nums">− {inr(discount)}</dd></div>}
         <div className="flex justify-between"><dt className="text-muted-foreground">Shipping</dt><dd className="text-secondary">Free</dd></div>
-        <div className="flex justify-between border-t border-border pt-3 text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{inr(subtotal)}</dd></div>
+        <div className="flex justify-between border-t border-border pt-3 text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{inr(Math.max(0, subtotal - discount))}</dd></div>
       </dl>
       {children}
       <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-secondary" /> Returns on ready-made products: Kaarivana bears return shipping charges.</p>
@@ -75,6 +77,7 @@ export function CheckoutView() {
   const { lines, subtotal } = useCartLines()
   const addresses = useKV((s) => s.addresses)
   const customer = useKV((s) => s.customer)
+  const coupons = useKV((s) => s.coupons)
   const placeOrder = useKV((s) => s.placeOrder)
   const [addr, setAddr] = useState(addresses[0]?.id ?? 'new')
   const [newAddr, setNewAddr] = useState('')
@@ -82,6 +85,29 @@ export function CheckoutView() {
   const [payment, setPayment] = useState<'cod' | 'prepaid'>('cod')
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [processing, setProcessing] = useState(false)
+  const [couponInput, setCouponInput] = useState('')
+  const [appliedCouponCode, setAppliedCouponCode] = useState('')
+  const [couponFeedback, setCouponFeedback] = useState('')
+  const couponContext = { subtotal, mobile, orderType: 'ready' as const, products: lines.map((line) => line.product) }
+  const appliedEvaluation = appliedCouponCode ? evaluateCoupon(coupons, appliedCouponCode, couponContext) : null
+  const couponDiscount = appliedEvaluation?.valid ? appliedEvaluation.discountAmount : 0
+
+  const applyCoupon = () => {
+    const result = evaluateCoupon(coupons, couponInput, couponContext)
+    if (!result.valid) {
+      setAppliedCouponCode('')
+      setCouponFeedback(result.error)
+      return
+    }
+    setCouponInput(result.coupon.code)
+    setAppliedCouponCode(result.coupon.code)
+    setCouponFeedback(`${result.coupon.name} applied — you saved ${inr(result.discountAmount)}.`)
+  }
+
+  const removeCoupon = () => {
+    setAppliedCouponCode('')
+    setCouponFeedback('Coupon removed from your order.')
+  }
 
   if (lines.length === 0 && !processing)
     return <div className="mx-auto max-w-3xl px-6 py-20"><EmptyState title="Nothing to check out" body="Add a product to your cart first." action={<Link href="/shop" className={btn()}>Browse the shop</Link>} /></div>
@@ -96,7 +122,13 @@ export function CheckoutView() {
     setProcessing(true)
     const address = addr === 'new' ? newAddr : addresses.find((a) => a.id === addr)!.line
     setTimeout(() => {
-      const id = placeOrder(payment, address, mobile)
+      const id = placeOrder(payment, address, mobile, undefined, appliedEvaluation?.valid ? appliedEvaluation.coupon.code : undefined)
+      if (!id) {
+        setProcessing(false)
+        setAppliedCouponCode('')
+        setCouponFeedback('This coupon is no longer eligible. Review your order and apply another code, or continue without it.')
+        return
+      }
       router.push(`/order/${id}`)
     }, payment === 'prepaid' ? 1600 : 800)
   }
@@ -129,7 +161,16 @@ export function CheckoutView() {
             </Field>
           </section>
           <section className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-6">
-            <h2 className="font-serif text-xl font-semibold">2. Payment</h2>
+            <div><h2 className="font-serif text-xl font-semibold">2. Apply coupon code</h2><p className="mt-1 text-sm text-muted-foreground">Enter an offer code to update your order total.</p></div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <label htmlFor="checkout-coupon" className="sr-only">Coupon code</label>
+              <div className="relative flex-1"><Tag aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input id="checkout-coupon" autoComplete="off" value={couponInput} onChange={(event) => { setCouponInput(event.target.value.toUpperCase()); setAppliedCouponCode(''); setCouponFeedback('') }} className={cn(inputCls, 'pl-10 font-mono uppercase')} placeholder="Enter coupon code" /></div>
+              {appliedEvaluation?.valid ? <button type="button" onClick={removeCoupon} className={btn('outline')}><X /> Remove</button> : <button type="button" onClick={applyCoupon} disabled={!couponInput.trim()} className={btn('outline', 'md', 'shrink-0 disabled:opacity-50')}>Apply</button>}
+            </div>
+            {appliedEvaluation?.valid ? <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl bg-success/10 p-3 text-sm text-success"><Check className="size-4 shrink-0" /><span className="flex-1"><span className="font-medium">{appliedEvaluation.coupon.code}</span> · {appliedEvaluation.coupon.name} — saved {inr(appliedEvaluation.discountAmount)}</span></div> : couponFeedback ? <p role="status" className={cn('text-sm', appliedCouponCode && appliedEvaluation && !appliedEvaluation.valid ? 'text-destructive' : 'text-muted-foreground')}>{appliedCouponCode && appliedEvaluation && !appliedEvaluation.valid ? appliedEvaluation.error : couponFeedback}</p> : <p className="text-xs text-muted-foreground">Try LOOM10 for textiles or KAARI150 for a customer-specific welcome offer.</p>}
+          </section>
+          <section className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-6">
+            <h2 className="font-serif text-xl font-semibold">3. Payment</h2>
             <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Payment method">
               {[
                 { id: 'cod' as const, icon: Banknote, title: 'Cash on Delivery', body: 'Pay when your order arrives.' },
@@ -145,7 +186,7 @@ export function CheckoutView() {
             {payment === 'prepaid' && <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">No real payment gateway is connected. Placing the order simulates a successful payment.</p>}
           </section>
         </div>
-        <Summary subtotal={subtotal}>
+        <Summary subtotal={subtotal} discount={couponDiscount}>
           <ul className="flex flex-col gap-3 border-t border-border pt-4">
             {lines.map((l) => (
               <li key={l.productId} className="flex items-center gap-3 text-sm">
@@ -157,7 +198,7 @@ export function CheckoutView() {
           </ul>
           <button type="submit" disabled={processing} className={btn('primary', 'lg', 'w-full')}>
             {processing && <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
-            {processing ? (payment === 'prepaid' ? 'Processing payment…' : 'Placing order…') : payment === 'cod' ? 'Place order (COD)' : `Pay ${inr(subtotal)}`}
+            {processing ? (payment === 'prepaid' ? 'Processing payment…' : 'Placing order…') : payment === 'cod' ? 'Place order (COD)' : `Pay ${inr(Math.max(0, subtotal - couponDiscount))}`}
           </button>
         </Summary>
       </div>
@@ -173,7 +214,7 @@ export function OrderConfirmation({ id }: { id: string }) {
       <div className="kv-fade-up flex flex-col items-center gap-4 text-center">
         <span className="flex size-16 items-center justify-center rounded-full bg-success/15 text-success"><ShieldCheck className="size-8" /></span>
         <h1 className="font-serif text-4xl font-semibold tracking-tight">Thank you — order placed!</h1>
-        <p className="text-muted-foreground">Order <span className="font-mono font-medium text-foreground">{order.id}</span> · {order.payment === 'cod' ? 'Cash on Delivery' : 'Prepaid (simulated)'} · {inr(order.total)}</p>
+        <p className="text-muted-foreground">Order <span className="font-mono font-medium text-foreground">{order.id}</span> · {order.payment === 'cod' ? 'Cash on Delivery' : 'Prepaid (simulated)'}{order.couponCode && <> · {order.couponCode} saved {inr(order.couponDiscount ?? 0)}</>} · {inr(order.total)}</p>
         <div className="kv-stitch kv-draw w-24" />
       </div>
       <div className="grid gap-6 md:grid-cols-2">

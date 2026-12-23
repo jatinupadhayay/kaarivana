@@ -10,6 +10,7 @@ import { btn, inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
 import { Badge, DemoTag, Field, Modal, StatusBadge, Tabs } from '@/components/kv/primitives'
 import { DashShell, PageTitle, Stat, Table } from '@/components/dash/shell'
+import { CouponManagement } from '@/components/dash/coupons'
 
 const cell = 'px-4 py-3'
 
@@ -404,7 +405,7 @@ function Customers() {
   )
 }
 
-const sections: Record<string, () => React.ReactElement> = { vendors: Vendors, products: Products, pricing: Pricing, orders: Orders, custom: Custom, cancellations: Cancellations, payouts: Payouts, reviews: Reviews, featured: Featured, customers: Customers }
+const sections: Record<string, () => React.ReactElement> = { vendors: Vendors, products: Products, pricing: Pricing, coupons: CouponManagement, orders: Orders, custom: Custom, cancellations: Cancellations, payouts: Payouts, reviews: Reviews, featured: Featured, customers: Customers }
 
 export function AdminPanel({ section }: { section?: string }) {
   const s = useKV()
@@ -418,6 +419,7 @@ export function AdminPanel({ section }: { section?: string }) {
         { href: '/admin/vendors', label: 'Vendors', icon: Store, count: s.applications.filter((a) => a.status === 'pending').length },
         { href: '/admin/products', label: 'Products', icon: Package, count: s.products.filter((p) => p.status === 'pending').length },
         { href: '/admin/pricing', label: 'Price revisions', icon: Tag, count: s.priceRevisions.filter((p) => p.status === 'pending' || p.status === 'artist-countered').length },
+        { href: '/admin/coupons', label: 'Coupons & Offers', icon: Sparkles },
         { href: '/admin/orders', label: 'Orders', icon: ClipboardList },
         { href: '/admin/custom', label: 'Custom requests', icon: MessageSquareText },
         { href: '/admin/cancellations', label: 'Cancellations', icon: RefreshCcw, count: s.cancellations.filter((c) => c.status === 'pending' || c.refundStatus === 'awaiting').length },

@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { CUSTOM_STAGES, seedProducts, vendors as seedVendors, type Product, type Vendor } from '@/lib/data'
 import { uid } from '@/lib/ui'
+import { evaluateCoupon, seedCoupons, type Coupon } from '@/lib/coupons'
 
 export type Audience = 'customer' | 'vendor' | 'admin'
 export type CartItem = { productId: string; qty: number; customization?: string }
@@ -23,6 +24,8 @@ export type Order = {
   vendorId: string
   customRequestId?: string
   cancelled?: boolean
+  couponCode?: string
+  couponDiscount?: number
 }
 export type ChangeRequest = { id: string; text: string; status: 'pending' | 'accepted' | 'rejected' }
 export type ArtistResponse = { vendorId: string; decision: 'accepted' | 'rejected'; reason?: string }
@@ -79,6 +82,10 @@ export type Review = { id: string; productId: string; orderId: string; rating: n
 
 const now = () => new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
 const today = () => new Date().toLocaleDateString('en-IN', { dateStyle: 'medium' })
+const todayKey = () => {
+  const date = new Date()
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
 
 export const CANCELLATION_FEE_RATE = 0.05
 
@@ -114,6 +121,7 @@ type State = {
   cancellations: Cancellation[]
   payouts: Payout[]
   reviews: Review[]
+  coupons: Coupon[]
   featured: string[]
   customer: { name: string; email: string; phone: string; loggedIn: boolean }
   currentVendorId: string | null
@@ -133,14 +141,14 @@ type Actions = {
   setQty: (productId: string, qty: number) => void
   removeFromCart: (productId: string) => void
   toggleWishlist: (productId: string) => void
-  placeOrder: (payment: 'cod' | 'prepaid', address: string, mobile: string, itemsOverride?: CartItem[]) => string
+  placeOrder: (payment: 'cod' | 'prepaid', address: string, mobile: string, itemsOverride?: CartItem[], couponCode?: string) => string | null
   advanceOrder: (orderId: string) => void
   submitReview: (orderId: string, rating: number, text: string) => void
   createRequest: (r: Pick<CustomRequest, 'categoryId' | 'title' | 'description' | 'refs' | 'offeredPrice' | 'deadline'> & { categoryDetails?: string }) => string
   artistAccept: (reqId: string, vendorId: string) => boolean
   artistReject: (reqId: string, vendorId: string, reason: string) => void
   simulateNoAcceptance: (reqId: string) => void
-  payCustom: (reqId: string) => void
+  payCustom: (reqId: string, couponCode?: string) => boolean
   advanceCustom: (reqId: string) => void
   addChange: (reqId: string, text: string) => void
   decideChange: (reqId: string, changeId: string, decision: 'accepted' | 'rejected') => void
@@ -161,6 +169,8 @@ type Actions = {
   setPayout: (id: string, status: Payout['status']) => void
   setReviewStatus: (id: string, status: Review['status']) => void
   toggleFeatured: (vendorId: string) => void
+  saveCoupon: (coupon: Omit<Coupon, 'id' | 'redemptions' | 'createdFrom'> & { id?: string }) => boolean
+  toggleCoupon: (couponId: string, active: boolean) => void
 }
 
 const seedOrders: Order[] = [
@@ -276,6 +286,7 @@ const useKVStore = create<State & Actions>((set, get) => ({
     { id: 'RV-2', productId: 'p4', orderId: 'KV-21877', rating: 5, text: 'Arrived beautifully packed. The colours are even richer in person.', author: 'Rahul M., Delhi', status: 'published', date: '01 Dec 2026' },
     { id: 'RV-3', productId: 'p5', orderId: 'KV-22011', rating: 3, text: 'Pretty, but one hook was slightly bent.', author: 'Neha K., Jaipur', status: 'published', date: '04 Dec 2026' },
   ],
+  coupons: seedCoupons,
   featured: ['v1', 'v3'],
   customer: { name: 'Diya Sharma', email: 'diya@example.in', phone: '9876543210', loggedIn: false },
   currentVendorId: null,
@@ -312,29 +323,35 @@ const useKVStore = create<State & Actions>((set, get) => ({
     get().toast({ title: has ? 'Removed from wishlist' : 'Saved to wishlist', tone: 'info' })
   },
 
-  placeOrder: (payment, address, mobile, itemsOverride) => {
+  placeOrder: (payment, address, mobile, itemsOverride, couponCode) => {
     const s = get()
     const lines = itemsOverride ?? s.cart
     const items: OrderItem[] = lines.map((c) => {
       const pr = s.products.find((x) => x.id === c.productId)!
       return { productId: pr.id, name: pr.name, image: pr.image, price: pr.customerPrice ?? pr.price, qty: c.qty, customization: c.customization }
     })
-    const total = items.reduce((a, i) => a + i.price * i.qty, 0)
+    const subtotal = items.reduce((a, i) => a + i.price * i.qty, 0)
+    const evaluation = couponCode ? evaluateCoupon(s.coupons, couponCode, { subtotal, mobile, orderType: 'ready', products: lines.map((line) => s.products.find((product) => product.id === line.productId)!).filter(Boolean) }) : undefined
+    if (evaluation && !evaluation.valid) return null
+    const discount = evaluation?.valid ? evaluation.discountAmount : 0
+    const total = Math.max(0, subtotal - discount)
     const id = uid('KV')
     const firstVendor = s.products.find((x) => x.id === lines[0]?.productId)?.vendorId ?? 'v1'
-    const order: Order = { id, kind: 'ready', items, total, payment, stage: 0, createdAt: today(), address, mobile, reviewed: false, trackingId: `SR-PLACEHOLDER-${id.slice(3)}`, vendorId: firstVendor }
+    const order: Order = { id, kind: 'ready', items, total, ...(evaluation?.valid ? { couponCode: evaluation.coupon.code, couponDiscount: discount } : {}), payment, stage: 0, createdAt: today(), address, mobile, reviewed: false, trackingId: `SR-PLACEHOLDER-${id.slice(3)}`, vendorId: firstVendor }
     set((st) => ({
       orders: [order, ...st.orders],
       cart: itemsOverride ? st.cart : [],
+      coupons: evaluation?.valid ? st.coupons.map((coupon) => coupon.id === evaluation.coupon.id ? { ...coupon, redemptions: [...coupon.redemptions, { mobile, customerName: s.customer.name, orderId: id, discountAmount: discount, redeemedAt: todayKey() }] } : coupon) : st.coupons,
       products: st.products.map((pr) => {
         const l = lines.find((c) => c.productId === pr.id)
         return l ? { ...pr, stock: Math.max(0, pr.stock - l.qty) } : pr
       }),
     }))
-    get().notify({ to: 'customer', title: `Order ${id} placed`, body: payment === 'cod' ? 'Pay cash on delivery.' : 'Payment received (simulated).', href: `/account/orders/${id}` })
+    get().notify({ to: 'customer', title: `Order ${id} placed`, body: payment === 'cod' ? 'Pay cash on delivery.' : 'Payment received (simulated).', href: `/order/${id}` })
     get().notify({ to: 'vendor', title: `New order ${id}`, body: `${items.length} item(s) to accept and pack.`, href: '/vendor/orders' })
     return id
   },
+
   advanceOrder: (orderId) => {
     const o = get().orders.find((x) => x.id === orderId)
     if (!o || o.cancelled) return
@@ -420,16 +437,20 @@ const useKVStore = create<State & Actions>((set, get) => ({
     set((s) => ({ requests: s.requests.map((x) => (x.id === reqId ? { ...x, status: 'cancelled', cancelReason: 'no-acceptance' } : x)) }))
     get().notify({ to: 'customer', title: 'Custom request cancelled', body: 'No artist accepted within the response window.', href: `/custom/${reqId}` })
   },
-  payCustom: (reqId) => {
+  payCustom: (reqId, couponCode) => {
     const s = get()
     const r = s.requests.find((x) => x.id === reqId)
-    if (!r || r.status !== 'locked' || r.paid) return
+    if (!r || r.status !== 'locked' || r.paid) return false
+    const evaluation = couponCode ? evaluateCoupon(s.coupons, couponCode, { subtotal: r.offeredPrice, mobile: s.customer.phone, orderType: 'custom', products: [{ categoryId: r.categoryId }] }) : undefined
+    if (evaluation && !evaluation.valid) return false
+    const discount = evaluation?.valid ? evaluation.discountAmount : 0
     const orderId = `KV-C${reqId.slice(3)}`
     const order: Order = {
       id: orderId,
       kind: 'custom',
       items: [{ name: r.title, image: r.refs[0] ?? '/images/custom.png', price: r.offeredPrice, qty: 1 }],
-      total: r.offeredPrice,
+      total: Math.max(0, r.offeredPrice - discount),
+      ...(evaluation?.valid ? { couponCode: evaluation.coupon.code, couponDiscount: discount } : {}),
       payment: 'prepaid',
       stage: 3,
       createdAt: today(),
@@ -440,8 +461,13 @@ const useKVStore = create<State & Actions>((set, get) => ({
       vendorId: r.artistId!,
       customRequestId: reqId,
     }
-    set((st) => ({ requests: st.requests.map((x) => (x.id === reqId ? { ...x, paid: true, stage: 3, orderId } : x)), orders: [order, ...st.orders] }))
+    set((st) => ({
+      requests: st.requests.map((x) => (x.id === reqId ? { ...x, paid: true, stage: 3, orderId } : x)),
+      orders: [order, ...st.orders],
+      coupons: evaluation?.valid ? st.coupons.map((coupon) => coupon.id === evaluation.coupon.id ? { ...coupon, redemptions: [...coupon.redemptions, { mobile: s.customer.phone, customerName: s.customer.name, orderId, discountAmount: discount, redeemedAt: todayKey() }] } : coupon) : st.coupons,
+    }))
     get().notify({ to: 'vendor', title: `Payment confirmed for ${reqId}`, body: 'You can begin production.', href: '/vendor/orders' })
+    return true
   },
   advanceCustom: (reqId) => {
     const r = get().requests.find((x) => x.id === reqId)
@@ -594,6 +620,27 @@ const useKVStore = create<State & Actions>((set, get) => ({
   setPayout: (id, status) => set((s) => ({ payouts: s.payouts.map((p) => (p.id === id ? { ...p, status } : p)) })),
   setReviewStatus: (id, status) => set((s) => ({ reviews: s.reviews.map((r) => (r.id === id ? { ...r, status } : r)) })),
   toggleFeatured: (vendorId) => set((s) => ({ featured: s.featured.includes(vendorId) ? s.featured.filter((f) => f !== vendorId) : [...s.featured, vendorId] })),
+  saveCoupon: (input) => {
+    const code = input.code.trim().toUpperCase()
+    const name = input.name.trim()
+    const description = input.description.trim()
+    const existing = input.id ? get().coupons.find((coupon) => coupon.id === input.id) : undefined
+    const duplicateCode = get().coupons.some((coupon) => coupon.id !== input.id && coupon.code.toUpperCase() === code)
+    const validMobile = input.customerRestriction !== 'specific' || /^[6-9]\d{9}$/.test(input.customerMobile ?? '')
+    if (!/^[A-Z0-9_-]{3,24}$/.test(code) || !name || name.length > 80 || description.length > 240 || duplicateCode || !validMobile) return false
+    if (!Number.isSafeInteger(input.discountValue) || input.discountValue < 1 || input.discountValue > (input.discountType === 'percentage' ? 100 : 5000000)) return false
+    if (!Number.isSafeInteger(input.minimumOrderValue) || input.minimumOrderValue < 0 || input.minimumOrderValue > 5000000) return false
+    if (input.maximumDiscount !== undefined && (!Number.isSafeInteger(input.maximumDiscount) || input.maximumDiscount < 1 || input.maximumDiscount > 5000000)) return false
+    if (input.discountType === 'percentage' && input.maximumDiscount === undefined) return false
+    if (input.maximumUsage !== undefined && (!Number.isSafeInteger(input.maximumUsage) || input.maximumUsage < 1)) return false
+    if (input.maximumUsagePerCustomer !== undefined && (!Number.isSafeInteger(input.maximumUsagePerCustomer) || input.maximumUsagePerCustomer < 1)) return false
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startsAt) || !/^\d{4}-\d{2}-\d{2}$/.test(input.expiresAt) || input.startsAt > input.expiresAt) return false
+    if (existing && input.maximumUsage !== undefined && input.maximumUsage < existing.redemptions.length) return false
+    const coupon: Coupon = { ...input, id: existing?.id ?? uid('CPN'), code, name, description, customerMobile: input.customerRestriction === 'specific' ? input.customerMobile : undefined, createdFrom: existing?.createdFrom ?? 'admin', redemptions: existing?.redemptions ?? [] }
+    set((state) => ({ coupons: existing ? state.coupons.map((item) => item.id === existing.id ? coupon : item) : [coupon, ...state.coupons] }))
+    return true
+  },
+  toggleCoupon: (couponId, active) => set((state) => ({ coupons: state.coupons.map((coupon) => coupon.id === couponId ? { ...coupon, active } : coupon) })),
 }))
 
 type KVSelector<T> = (state: State & Actions) => T

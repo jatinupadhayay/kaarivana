@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { AlertTriangle, BadgeCheck, CheckCircle2, Lock, MessageSquarePlus, Upload, X } from 'lucide-react'
 import { categories, CUSTOM_OTHER_CATEGORY, CUSTOM_STAGES, getCategory } from '@/lib/data'
+import { evaluateCoupon } from '@/lib/coupons'
 import { useKV } from '@/lib/store'
 import { btn, inputCls, inr } from '@/lib/ui'
 import { cn } from '@/lib/utils'
@@ -170,14 +171,34 @@ export function CustomRequestDetail({ id, isNew }: { id: string; isNew?: boolean
   const vendors = useKV((s) => s.vendors)
   const order = useKV((s) => s.orders.find((o) => o.customRequestId === id))
   const cancellation = useKV((s) => s.cancellations.find((c) => c.orderId === order?.id))
+  const couponList = useKV((s) => s.coupons)
+  const customerPhone = useKV((s) => s.customer.phone)
   const { artistAccept, artistReject, simulateNoAcceptance, payCustom, addChange, decideChange, advanceCustom, toast, requestCancellation } = useKV.getState()
   const [change, setChange] = useState('')
   const [payOpen, setPayOpen] = useState(false)
   const [paying, setPaying] = useState(false)
+  const [couponInput, setCouponInput] = useState('')
+  const [appliedCouponCode, setAppliedCouponCode] = useState('')
+  const [couponFeedback, setCouponFeedback] = useState('')
   const [cancelOpen, setCancelOpen] = useState(false)
   const [cancelReason, setCancelReason] = useState('')
 
   if (!req) return <div className="mx-auto max-w-3xl px-6 py-20"><EmptyState title="Request not found" body="It may have been removed." action={<Link href="/custom" className={btn()}>New request</Link>} /></div>
+
+  const couponContext = { subtotal: req.offeredPrice, mobile: customerPhone, orderType: 'custom' as const, products: [{ categoryId: req.categoryId }] }
+  const appliedCustomCoupon = appliedCouponCode ? evaluateCoupon(couponList, appliedCouponCode, couponContext) : null
+  const customDiscount = appliedCustomCoupon?.valid ? appliedCustomCoupon.discountAmount : 0
+  const applyCustomCoupon = () => {
+    const result = evaluateCoupon(couponList, couponInput, couponContext)
+    if (!result.valid) {
+      setAppliedCouponCode('')
+      setCouponFeedback(result.error)
+      return
+    }
+    setCouponInput(result.coupon.code)
+    setAppliedCouponCode(result.coupon.code)
+    setCouponFeedback(`${result.coupon.name} applied — you saved ${inr(result.discountAmount)}.`)
+  }
 
   const matching = vendors.filter((v) => v.categories.includes(req.categoryId))
   const artist = vendors.find((v) => v.id === req.artistId)
@@ -187,8 +208,21 @@ export function CustomRequestDetail({ id, isNew }: { id: string; isNew?: boolean
   const otherVendor = matching.find((m) => m.id !== req.artistId) ?? vendors.find((v) => v.id !== req.artistId)
 
   const pay = () => {
+    if (appliedCouponCode && !appliedCustomCoupon?.valid) {
+      setCouponFeedback(appliedCustomCoupon && !appliedCustomCoupon.valid ? appliedCustomCoupon.error : 'This coupon is no longer available.')
+      return
+    }
     setPaying(true)
-    setTimeout(() => { payCustom(req.id); setPaying(false); setPayOpen(false); toast({ title: 'Payment successful (simulated)', body: 'Production can now begin.', tone: 'success' }) }, 1400)
+    setTimeout(() => {
+      const paid = payCustom(req.id, appliedCustomCoupon?.valid ? appliedCustomCoupon.coupon.code : undefined)
+      setPaying(false)
+      if (!paid) {
+        setCouponFeedback('This offer is no longer eligible. Remove it or apply another coupon, then try again.')
+        return
+      }
+      setPayOpen(false)
+      toast({ title: 'Payment successful (simulated)', body: 'Production can now begin.', tone: 'success' })
+    }, 1400)
   }
 
   return (
@@ -359,10 +393,15 @@ export function CustomRequestDetail({ id, isNew }: { id: string; isNew?: boolean
         </aside>
       </div>
 
-      <Modal open={payOpen} onClose={() => !paying && setPayOpen(false)} title="Prepaid payment" footer={<><button onClick={() => setPayOpen(false)} disabled={paying} className={btn('ghost')}>Cancel</button><button onClick={pay} disabled={paying} className={btn('primary')}>{paying && <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}{paying ? 'Processing…' : `Pay ${inr(req.offeredPrice)}`}</button></>}>
+      <Modal open={payOpen} onClose={() => !paying && setPayOpen(false)} title="Prepaid payment" footer={<><button onClick={() => setPayOpen(false)} disabled={paying} className={btn('ghost')}>Cancel</button><button onClick={pay} disabled={paying} className={btn('primary')}>{paying && <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}{paying ? 'Processing…' : `Pay ${inr(Math.max(0, req.offeredPrice - customDiscount))}`}</button></>}>
         <div className="flex flex-col gap-3 text-sm">
           <p>Custom orders are <strong>prepaid only</strong>. Your payment is held by Kaarivana and released to the artist per the payout schedule.</p>
-          <div className="flex justify-between rounded-lg bg-muted p-3"><span>Agreed price</span><span className="font-semibold">{inr(req.offeredPrice)}</span></div>
+          <div className="flex flex-col gap-3 rounded-xl border border-border p-4">
+            <label htmlFor="custom-coupon" className="font-medium">Apply coupon code</label>
+            <div className="flex flex-col gap-2 sm:flex-row"><input id="custom-coupon" autoComplete="off" value={couponInput} onChange={(event) => { setCouponInput(event.target.value.toUpperCase()); setAppliedCouponCode(''); setCouponFeedback('') }} className={cn(inputCls, 'font-mono uppercase')} placeholder="Enter coupon code" />{appliedCustomCoupon?.valid ? <button type="button" onClick={() => { setAppliedCouponCode(''); setCouponFeedback('Coupon removed from your order.') }} className={btn('outline', 'sm')}>Remove</button> : <button type="button" onClick={applyCustomCoupon} disabled={!couponInput.trim()} className={btn('outline', 'sm')}>Apply</button>}</div>
+            {appliedCustomCoupon?.valid ? <p role="status" className="text-sm text-success">{appliedCustomCoupon.coupon.code} applied · saved {inr(appliedCustomCoupon.discountAmount)}</p> : couponFeedback ? <p role="status" className={cn('text-sm', appliedCouponCode ? 'text-destructive' : 'text-muted-foreground')}>{appliedCouponCode && appliedCustomCoupon && !appliedCustomCoupon.valid ? appliedCustomCoupon.error : couponFeedback}</p> : <p className="text-xs text-muted-foreground">Only offers eligible for custom orders can be used here.</p>}
+          </div>
+          <div className="flex flex-col gap-2 rounded-lg bg-muted p-3"><div className="flex justify-between"><span>Agreed price</span><span>{inr(req.offeredPrice)}</span></div>{customDiscount > 0 && <div className="flex justify-between text-success"><span>Coupon discount</span><span>− {inr(customDiscount)}</span></div>}<div className="flex justify-between border-t border-border pt-2 font-semibold"><span>Total payable</span><span>{inr(Math.max(0, req.offeredPrice - customDiscount))}</span></div></div>
           <DemoTag>No real payment gateway connected</DemoTag>
         </div>
       </Modal>
