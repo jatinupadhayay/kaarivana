@@ -1,22 +1,19 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 import { Layers, Store, ShieldCheck, Palette, Route, X, ShoppingBag } from 'lucide-react'
 
 const links = [
   { href: '/', label: 'Customer website', icon: ShoppingBag },
-  { href: '/vendor/products', label: 'Artist / Vendor portal', icon: Store },
-  { href: '/admin/products', label: 'Admin dashboard', icon: ShieldCheck },
+  { href: '/vendor', label: 'Artist / Vendor portal', icon: Store },
+  { href: '/admin', label: 'Admin dashboard', icon: ShieldCheck },
   { href: '/prototype', label: 'Prototype flows A–H', icon: Route },
   { href: '/design-system', label: 'Design system', icon: Palette },
 ]
 
 export function PrototypeSwitcher() {
-  const pathname = usePathname()
   const [open, setOpen] = useState(false)
-  if (pathname.startsWith('/admin') || pathname.startsWith('/vendor')) return null
   return (
     <div className="fixed bottom-4 left-4 z-[90]">
       {open && (
@@ -36,7 +33,7 @@ export function PrototypeSwitcher() {
             ))}
           </nav>
           <p className="px-3 pt-2 pb-2 text-xs leading-relaxed text-muted-foreground">
-            The public storefront is a prototype. Artist listings and admin approvals are connected to Supabase.
+            UI prototype — all data and backend actions are simulated.
           </p>
         </div>
       )}
