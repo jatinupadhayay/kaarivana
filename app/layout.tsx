@@ -11,7 +11,7 @@ const fraunces = Fraunces({ subsets: ['latin'], variable: '--font-fraunces' })
 export const metadata: Metadata = {
   title: 'Kaarivana — Handmade by India’s Artisans',
   description:
-    'Kaarivana is a multi-vendor marketplace for Indian handmade crafts: ready-made pieces and custom commissions from verified artisans. Interactive UI/UX prototype.',
+    'Discover handmade Indian crafts and custom commissions from independent artisans. Artist listings, purchase-price negotiation, and product approvals run through the Kaarivana marketplace.',
   generator: 'v0.app',
 }
 
