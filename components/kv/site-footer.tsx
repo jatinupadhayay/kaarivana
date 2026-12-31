@@ -32,7 +32,7 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-background/15">
         <p className="mx-auto max-w-7xl px-4 py-5 text-xs text-background/60 md:px-6">
-          © 2026 Kaarivana. UI/UX prototype — payments, shipping (Shiprocket), notifications and authentication are simulated. All names, prices and orders are demo data.
+          © 2026 Kaarivana. Supabase authentication is enabled; payments, shipping (Shiprocket), notifications, catalog and orders are still demo data.
         </p>
       </div>
     </footer>

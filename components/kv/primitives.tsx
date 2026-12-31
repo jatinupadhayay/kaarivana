@@ -182,6 +182,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
       {tabs.map((t) => (
         <button
           key={t.value}
+          type="button"
           role="tab"
           aria-selected={value === t.value}
           onClick={() => onChange(t.value)}

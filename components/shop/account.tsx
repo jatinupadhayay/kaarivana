@@ -12,38 +12,91 @@ import { cn } from '@/lib/utils'
 import { Badge, DemoTag, EmptyState, Field, StatusBadge, Tabs, Timeline } from '@/components/kv/primitives'
 import { ProductCard } from '@/components/kv/product-card'
 import { CancelModal } from '@/components/shop/custom'
+import { createClient } from '@/lib/supabase/client'
 
 export function AuthCard() {
-  const login = useKV((s) => s.login)
+  const router = useRouter()
   const [mode, setMode] = useState<'login' | 'signup'>('login')
   const [name, setName] = useState('')
-  const [email, setEmail] = useState('diya@example.in')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault()
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
     if (!/^\S+@\S+\.\S+$/.test(email)) return setError('Enter a valid email address')
-    if (password.length < 6) return setError('Password must be at least 6 characters')
+    if (password.length < 8) return setError('Password must be at least 8 characters')
     if (mode === 'signup' && name.trim().length < 2) return setError('Enter your name')
+
     setError('')
+    setNotice('')
     setLoading(true)
-    setTimeout(() => { login(mode === 'signup' ? name : undefined); setLoading(false) }, 700)
+    const supabase = createClient()
+
+    if (mode === 'signup') {
+      const { data, error: authError } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          emailRedirectTo: process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL ?? `${window.location.origin}/auth/callback`,
+          data: { display_name: name.trim() },
+        },
+      })
+
+      setLoading(false)
+      if (authError) {
+        setError(authError.message.toLowerCase().includes('password')
+          ? 'Choose a stronger password and try again.'
+          : 'Unable to create the account with those details. Try logging in or use another email.')
+        return
+      }
+      if (data.session) {
+        router.replace('/account')
+        router.refresh()
+      } else {
+        setNotice('Check your inbox for a confirmation link. You can sign in after confirming your email.')
+      }
+      return
+    }
+
+    const { error: authError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    })
+    setLoading(false)
+    if (authError) {
+      const message = authError.message.toLowerCase()
+      if (message.includes('confirm') || message.includes('not confirmed')) {
+        setError('Confirm your email using the link we sent before signing in.')
+      } else if (message.includes('rate') || message.includes('too many')) {
+        setError('Too many attempts. Wait a little and try again.')
+      } else {
+        setError('Invalid email or password.')
+      }
+      return
+    }
+
+    router.replace('/account')
+    router.refresh()
   }
+
   return (
     <div className="mx-auto grid max-w-5xl gap-10 px-4 py-14 md:grid-cols-2 md:px-6">
       <div className="relative hidden overflow-hidden rounded-[2rem] bg-muted md:block">
         <Image src="/images/textiles.png" alt="" fill sizes="50vw" className="object-cover" />
       </div>
       <form onSubmit={submit} noValidate className="flex flex-col gap-5 py-4">
-        <DemoTag className="w-fit">Simulated sign-in — no real authentication</DemoTag>
+        <p className="w-fit text-xs font-medium uppercase tracking-[0.16em] text-primary">Your Kaarivana account</p>
         <h1 className="font-serif text-4xl font-semibold tracking-tight">{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
-        <Tabs tabs={[{ value: 'login', label: 'Log in' }, { value: 'signup', label: 'Sign up' }]} value={mode} onChange={setMode} />
-        {mode === 'signup' && <Field label="Full name" htmlFor="nm"><input id="nm" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} autoComplete="name" /></Field>}
-        <Field label="Email" htmlFor="em"><input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} autoComplete="email" /></Field>
-        <Field label="Password" htmlFor="pw" hint="Any 6+ characters works in this demo"><input id="pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></Field>
+        <Tabs tabs={[{ value: 'login', label: 'Log in' }, { value: 'signup', label: 'Sign up' }]} value={mode} onChange={(value) => { setMode(value); setError(''); setNotice('') }} />
+        {mode === 'signup' && <Field label="Full name" htmlFor="nm"><input id="nm" value={name} onChange={(event) => setName(event.target.value)} className={inputCls} autoComplete="name" required minLength={2} /></Field>}
+        <Field label="Email" htmlFor="em"><input id="em" type="email" value={email} onChange={(event) => setEmail(event.target.value)} className={inputCls} autoComplete="email" required /></Field>
+        <Field label="Password" htmlFor="pw" hint="Use at least 8 characters"><input id="pw" type="password" value={password} onChange={(event) => setPassword(event.target.value)} className={inputCls} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={8} /></Field>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <button disabled={loading} className={btn('primary', 'lg')}>{loading && <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}{mode === 'login' ? 'Log in' : 'Create account'}</button>
+        {notice && <p role="status" className="text-sm text-secondary">{notice}</p>}
+        <button disabled={loading} className={btn('primary', 'lg')}>{loading && <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}{mode === 'login' ? 'Log in' : 'Create account'}</button>
         <Link href="/track" className="text-center text-sm text-muted-foreground underline-offset-4 hover:text-primary hover:underline">Track an order as a guest</Link>
       </form>
     </div>
@@ -71,14 +124,14 @@ function OrderRow({ o }: { o: Order }) {
   )
 }
 
-export function AccountDashboard() {
+export function AccountDashboard({ identity }: { identity: { name: string; email: string } | null }) {
   const router = useRouter()
   const params = useSearchParams()
   const tab = (params.get('tab') as Tab) || 'overview'
   const s = useKV()
   const [kind, setKind] = useState<'ready' | 'custom'>('ready')
   const [newAddr, setNewAddr] = useState('')
-  if (!s.customer.loggedIn) return <AuthCard />
+  if (!identity) return <AuthCard />
   const notices = s.notices.filter((n) => n.to === 'customer')
   const wish = s.products.filter((p) => s.wishlist.includes(p.id))
   const setTab = (t: Tab) => router.replace(`/account?tab=${t}`, { scroll: false })
@@ -88,9 +141,10 @@ export function AccountDashboard() {
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
         <div>
           <p className="text-sm text-muted-foreground">Namaste,</p>
-          <h1 className="font-serif text-4xl font-semibold tracking-tight">{s.customer.name}</h1>
+          <h1 className="font-serif text-4xl font-semibold tracking-tight">{identity.name}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{identity.email}</p>
         </div>
-        <button onClick={s.logout} className={btn('ghost', 'sm')}><LogOut /> Log out</button>
+        <button onClick={async () => { await createClient().auth.signOut(); router.refresh() }} className={btn('ghost', 'sm')}><LogOut /> Log out</button>
       </div>
       <Tabs
         className="mt-6"
@@ -156,8 +210,8 @@ export function AccountDashboard() {
           <div className="grid gap-6 md:grid-cols-2">
             <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-6">
               <h2 className="font-serif text-xl font-semibold">Profile</h2>
-              <Field label="Name" htmlFor="pn"><input id="pn" defaultValue={s.customer.name} className={inputCls} /></Field>
-              <Field label="Email" htmlFor="pe"><input id="pe" defaultValue={s.customer.email} className={inputCls} /></Field>
+              <Field label="Name" htmlFor="pn"><input id="pn" defaultValue={identity.name} className={inputCls} /></Field>
+              <Field label="Email" htmlFor="pe"><input id="pe" defaultValue={identity.email} className={inputCls} readOnly /></Field>
               <Field label="Mobile" htmlFor="pm"><input id="pm" defaultValue={s.customer.phone} className={inputCls} /></Field>
               <button onClick={() => s.toast({ title: 'Profile saved', tone: 'success' })} className={btn('primary', 'md', 'w-fit')}>Save</button>
             </div>
